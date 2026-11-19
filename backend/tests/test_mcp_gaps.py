@@ -309,7 +309,7 @@ def test_upload_directory_logo(env):
 
 def test_revision_repoints_work_instructions(env):
     fake, _, call = env
-    res = call("create_item_revision", part_number_or_id="40-00014 Rev.B")
+    res = call("create_item_revision", old_disposition="Use up", change_reference="ECO-QI-1 2026-11-19", part_number_or_id="40-00014 Rev.B")
     assert res["ok"] is True, res
     new_id = res["new"]["id"]
     assert res["new"]["full_pn"] == "40-00014 Rev.C"
@@ -336,14 +336,14 @@ def test_revision_repoints_work_instructions(env):
 
 def test_revision_without_wi_repoint_leaves_steps(env):
     fake, _, call = env
-    res = call("create_item_revision", part_number_or_id=str(FAN_B), repoint_work_instructions=False)
+    res = call("create_item_revision", old_disposition="Use up", change_reference="ECO-QI-1 2026-11-19", part_number_or_id=str(FAN_B), repoint_work_instructions=False)
     assert res["ok"] is True and res["work_instruction_steps_repointed"] == []
     assert link_ids(row(fake, TABLE_INSTRUCTIONS, 133)["Child Item"]) == [FAN_B]
 
 
 def test_revision_copy_fields_and_overrides(env):
     fake, _, call = env
-    res = call("create_item_revision", part_number_or_id=str(FAN_B), copy_fields=["notes", "images"],
+    res = call("create_item_revision", old_disposition="Use up", change_reference="ECO-QI-1 2026-11-19", part_number_or_id=str(FAN_B), copy_fields=["notes", "images"],
                overrides={"source_url": NEW_LINK, "external_pn": "CFM-8015BF-230-301-20",
                           "manufacturer": "Same Sky", "description": "Fan 80mm 230V (Same Sky)"})
     assert res["ok"] is True, res
@@ -357,9 +357,9 @@ def test_revision_copy_fields_and_overrides(env):
     assert new["Item description"] == "Fan 80mm 230V (Same Sky)"
     old = row(fake, TABLE_BOM, FAN_B)
     assert old["Source URL"] == OLD_LINK
-    assert link_ids(old["State"]) == [STATES["EOL"]]
+    assert link_ids(old["State"]) == [STATES["Superseded"]]
 
-    default = call("create_item_revision", part_number_or_id=res["new"]["full_pn"])
+    default = call("create_item_revision", old_disposition="Use up", change_reference="ECO-QI-1 2026-11-19", part_number_or_id=res["new"]["full_pn"])
     newer = row(fake, TABLE_BOM, default["new"]["id"])
     assert newer["Source URL"] == NEW_LINK
     assert newer["Image"] == []
@@ -368,11 +368,11 @@ def test_revision_copy_fields_and_overrides(env):
 def test_revision_rejects_bad_options_before_writing(env):
     fake, _, call = env
     before = fake.checksum()
-    assert "Unknown copy_fields" in call("create_item_revision", part_number_or_id=str(FAN_B),
+    assert "Unknown copy_fields" in call("create_item_revision", old_disposition="Use up", change_reference="ECO-QI-1 2026-11-19", part_number_or_id=str(FAN_B),
                                          copy_fields=["colour"])["error"]
-    assert "Unknown overrides" in call("create_item_revision", part_number_or_id=str(FAN_B),
+    assert "Unknown overrides" in call("create_item_revision", old_disposition="Use up", change_reference="ECO-QI-1 2026-11-19", part_number_or_id=str(FAN_B),
                                        overrides={"Source URL": "x"})["error"]
-    assert "manufacturer" in call("create_item_revision", part_number_or_id=str(FAN_B),
+    assert "manufacturer" in call("create_item_revision", old_disposition="Use up", change_reference="ECO-QI-1 2026-11-19", part_number_or_id=str(FAN_B),
                                   overrides={"manufacturer": "Nobody"})["error"]
     assert fake.checksum() == before
 
@@ -503,7 +503,7 @@ def test_dry_run_writes_nothing_and_reports_diff(env, isolated_audit_log):
 def test_dry_run_revision_previews_without_writing(env):
     fake, _, call = env
     before = fake.checksum()
-    res = call("create_item_revision", part_number_or_id=str(FAN_B), dry_run=True,
+    res = call("create_item_revision", old_disposition="Use up", change_reference="ECO-QI-1 2026-11-19", part_number_or_id=str(FAN_B), dry_run=True,
                overrides={"source_url": NEW_LINK})
     assert fake.checksum() == before
     preview = res["result_preview"]
@@ -556,7 +556,7 @@ def test_audit_log_and_revert_update(env, isolated_audit_log):
 def test_revert_revision_restores_original_state(env):
     fake, _, call = env
     before = fake.checksum()
-    res = call("create_item_revision", part_number_or_id=str(FAN_B), copy_fields=[],
+    res = call("create_item_revision", old_disposition="Use up", change_reference="ECO-QI-1 2026-11-19", part_number_or_id=str(FAN_B), copy_fields=[],
                overrides={"source_url": NEW_LINK})
     assert res["ok"] is True and fake.checksum() != before
     done = call("revert_change", change_id=res["change_id"], confirm=True)
@@ -669,7 +669,7 @@ def test_row_cache_is_invalidated_by_writes_and_copies_rows(env):
 
 def test_write_tool_reads_fresh_rows_after_its_own_write(env):
     fake, _, call = env
-    res = call("create_item_revision", part_number_or_id=str(FAN_B))
+    res = call("create_item_revision", old_disposition="Use up", change_reference="ECO-QI-1 2026-11-19", part_number_or_id=str(FAN_B))
     new_id = res["new"]["id"]
     # The WI re-point ran after add_revision wrote rows, so it must have seen fresh data.
     assert link_ids(row(fake, TABLE_INSTRUCTIONS, 133)["Child Item"]) == [new_id]
@@ -716,11 +716,11 @@ def test_unknown_arguments_are_rejected(env):
 
 # ---------------------------------------------------------------- B3: category and default lifecycle state
 
-def test_create_item_default_state_is_stored_spelling(env):
+def test_create_item_default_state_is_development(env):
     fake, _, call = env
     res = call("create_item", part_number="40-00400", description="Default state part")
     assert "error" not in res, res
-    assert row(fake, TABLE_BOM, res["item"]["id"])["State"] == [{"id": STATES["Engineerig Use"], "value": "Engineerig Use"}]
+    assert row(fake, TABLE_BOM, res["item"]["id"])["State"] == [{"id": STATES["Development"], "value": "Development"}]
     assert "warnings" not in res
 
 

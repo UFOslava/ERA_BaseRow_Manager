@@ -13,6 +13,17 @@ from collections import defaultdict
 from dotenv import load_dotenv
 from PIL import Image as PILImage
 
+from app.qi_rules import (
+    DISPOSITION_OPTIONS,
+    LEGACY_STATE_ALIASES,
+    STATE_DEVELOPMENT,
+    STATE_SUPERSEDED,
+    canonical_disposition,
+    get_next_revision_str,
+    next_revision_after,
+    validate_revision,
+)
+
 load_dotenv()
 logger = logging.getLogger(__name__)
 
@@ -171,23 +182,23 @@ def _extract_lifecycle_state(item: dict) -> str:
 def _lifecycle_state_rank(state_str: str) -> int:
     """
     Return priority rank for lifecycle states (lower is more current/preferred):
-    0: Production Use
-    1: Engineering Use (including DB literal 'Engineerig Use')
-    2: Finish Stock / Finish Store (Use Up)
+    0: Released            (legacy: Production Use)
+    1: Development         (legacy: Engineering Use / DB literal 'Engineerig Use')
+    2: Superseded          (legacy: Finish Stock / Finish Store (Use Up))
     3: EOL
-    4: Discard / Do Not Use
+    4: Obsolete            (legacy: Discard / Do Not Use)
     5: Unknown / Other
     """
     s = (state_str or "").strip().lower()
-    if "production" in s:
+    if "released" in s or "production" in s:
         return 0
-    if "engineeri" in s:
+    if "development" in s or "engineeri" in s:
         return 1
-    if "finish" in s or "stock" in s or "store" in s or "use up" in s:
+    if "superseded" in s or "finish" in s or "stock" in s or "store" in s or "use up" in s:
         return 2
     if "eol" in s or "end of life" in s:
         return 3
-    if "discard" in s or "do not use" in s:
+    if "obsolete" in s or "discard" in s or "do not use" in s:
         return 4
     return 5
 
@@ -319,22 +330,27 @@ def evaluate_condition(row, condition, is_in_assembly=False, has_children=False,
         
     return False
 
-def get_next_revision_str(rev_str):
-    if not rev_str:
-        return "A"
-    rev = str(rev_str).strip().upper()
-    if not rev or not rev.isalpha():
-        return "A"
-    chars = list(rev)
-    i = len(chars) - 1
-    while i >= 0:
-        if chars[i] == 'Z':
-            chars[i] = 'A'
-            i -= 1
-        else:
-            chars[i] = chr(ord(chars[i]) + 1)
-            return "".join(chars)
-    return "A" + "".join(chars)
+# get_next_revision_str / validate_revision / next_revision_after are defined in app.qi_rules
+# (QI-001 revision alphabet ABCDEFGHJKLMNPRTUVWY) and re-exported from this module.
+
+
+def pn_revisions(items, part_number, src_item=None):
+    """Alphabetic revisions of every row with this Part Number (falls back to src_item's)."""
+    revs = [
+        str(it.get("Revision")).strip().upper()
+        for it in items or []
+        if isinstance(it, dict) and it.get("Part Number") == part_number
+        and it.get("Revision") and str(it.get("Revision")).strip().isalpha()
+    ]
+    if not revs and src_item is not None:
+        src_rev = str(src_item.get("Revision", "") or "").strip().upper()
+        revs = [src_rev] if src_rev and src_rev.isalpha() else ["A"]
+    return revs
+
+
+def compute_next_revision(items, part_number, src_item=None):
+    """The revision a new revision of `part_number` gets (validated, QI-001 alphabet)."""
+    return validate_revision(next_revision_after(pn_revisions(items, part_number, src_item) or ["A"]))
 
 class ProblemScanner:
     def __init__(self):
@@ -803,7 +819,9 @@ def format_relation_amount(q_val, l_val, uom_symbol):
 
 
 class BaserowClient:
-    ALLOWED_REVISION_OLD_STATES = ("EOL", "Finish Stock (Use Up)", "Do Not Use (Discard)")
+    # QI-001: a revision always retires the previous one to Superseded with a disposition.
+    REVISION_OLD_STATE = STATE_SUPERSEDED
+    DISPOSITION_OPTIONS = DISPOSITION_OPTIONS
 
     def __init__(self):
         self.api_url = os.getenv("BASEROW_API_URL", "http://localhost:7070")
@@ -945,13 +963,11 @@ class BaserowClient:
         return self.rules
 
     def _get_default_states(self):
+        """Fallback used while the States table is empty/unreachable: the QI-001 canonical states."""
+        from app.baserow_init import DEFAULT_STATES
         return {
-            "Production Use": {"id": None, "name": "Production Use", "color": "#00FF00"},
-            "Engineerig Use": {"id": None, "name": "Engineerig Use", "color": "hsl(210, 75%, 50%)"},
-            "Unknown": {"id": None, "name": "Unknown", "color": "hsl(0, 0%, 60%)"},
-            "Finish Stock (Use Up)": {"id": None, "name": "Finish Stock (Use Up)", "color": "hsl(38, 95%, 50%)"},
-            "EOL": {"id": None, "name": "EOL", "color": "hsl(25, 75%, 45%)"},
-            "Do Not Use (Discard)": {"id": None, "name": "Do Not Use (Discard)", "color": "hsl(355, 80%, 50%)"}
+            st["Name"]: {"id": None, "name": st["Name"], "color": st["Color"]}
+            for st in DEFAULT_STATES
         }
 
     def load_states(self):
@@ -980,19 +996,47 @@ class BaserowClient:
         if not state_name:
             return []
         normalized = str(state_name).strip()
+        candidates = [normalized]
         if normalized.lower() == "engineering use":
-            normalized = "Engineerig Use"
+            # Transition: the legacy DB literal is 'Engineerig Use'.
+            candidates.append("Engineerig Use")
+        alias = LEGACY_STATE_ALIASES.get(normalized.lower())
+        if alias:
+            # Transition: legacy names resolve to the canonical state when the DB has no such row.
+            candidates.append(alias)
 
-        state_info = self.states_map.get(normalized)
-        if not state_info:
-            for k, v in self.states_map.items():
-                if k.lower() == normalized.lower():
-                    state_info = v
-                    break
-
-        if state_info and state_info.get("id"):
-            return [state_info["id"]]
+        for name in candidates:
+            state_info = self.states_map.get(name)
+            if not state_info:
+                for k, v in self.states_map.items():
+                    if k.lower() == name.lower():
+                        state_info = v
+                        break
+            if state_info and state_info.get("id"):
+                return [state_info["id"]]
         return []
+
+    def resolve_disposition(self, disposition):
+        """
+        Validate a QI-001 disposition and return the value to write to the 'Disposition'
+        single-select field: the option id when the field's options are known, else the
+        canonical option text. Raises ValueError for anything but the five options.
+        """
+        canonical = canonical_disposition(disposition)
+        if canonical is None:
+            raise ValueError(
+                f"Invalid disposition {disposition!r}. Must be one of: {', '.join(DISPOSITION_OPTIONS)}."
+            )
+        try:
+            options = self.get_select_options(self.table_bom, "Disposition")
+        except Exception as e:
+            logger.debug(f"Could not read Disposition options: {e}")
+            options = []
+        for opt in options if isinstance(options, list) else []:
+            if isinstance(opt, dict) and str(opt.get("value", "")).strip().lower() == canonical.lower():
+                if opt.get("id") is not None:
+                    return opt["id"]
+        return canonical
 
     def save_rules(self, rules):
         try:
@@ -1504,7 +1548,7 @@ class BaserowClient:
         Return paginated top-level BOM items (root nodes — not a child of any assembly),
         optionally filtered by state. Also returns the total matching count.
 
-        :param state: Optional state string to filter on (e.g. "Production Use").
+        :param state: Optional state string to filter on (e.g. "Released").
         :param offset: Zero-based index of the first item to return.
         :param limit: Maximum number of items to return.
         :returns: dict { "total": int, "items": [ node_dict, ... ] }
@@ -2692,11 +2736,11 @@ class BaserowClient:
             "Item description": description if description else f"New Item ({new_pn})",
             "Revision": "A",
         }
-        state_id = self.get_state_id("Engineerig Use")
+        state_id = self.get_state_id(STATE_DEVELOPMENT)
         if state_id:
             payload["State"] = state_id
         else:
-            payload["State"] = "Engineerig Use"
+            payload["State"] = STATE_DEVELOPMENT
         cat_rule = self.rules.get(str(prefix))
         if isinstance(cat_rule, dict) and "id" in cat_rule:
             payload["PN Category"] = [cat_rule["id"]]
@@ -2985,12 +3029,12 @@ class BaserowClient:
 
         # Extract original State
         state_data = src_item.get("State")
-        old_state = "Engineerig Use"
+        old_state = STATE_DEVELOPMENT
         if state_data:
             if isinstance(state_data, list) and len(state_data) > 0:
-                old_state = state_data[0].get("value", "Engineerig Use") if isinstance(state_data[0], dict) else str(state_data[0])
+                old_state = state_data[0].get("value", STATE_DEVELOPMENT) if isinstance(state_data[0], dict) else str(state_data[0])
             elif isinstance(state_data, dict):
-                old_state = state_data.get("value", "Engineerig Use")
+                old_state = state_data.get("value", STATE_DEVELOPMENT)
             else:
                 old_state = str(state_data)
 
@@ -3054,15 +3098,7 @@ class BaserowClient:
         """
         src_item = self.get_row(self.table_bom, item_id)
         pn = src_item.get("Part Number")
-        revs = [
-            str(it.get("Revision")).strip().upper()
-            for it in self.get_items()
-            if it.get("Part Number") == pn and it.get("Revision") and str(it.get("Revision")).strip().isalpha()
-        ]
-        if not revs:
-            src_rev = str(src_item.get("Revision", "")).strip().upper()
-            revs = [src_rev] if src_rev and src_rev.isalpha() else ["A"]
-        revs.sort(key=lambda r: (len(r), r))
+        next_rev = compute_next_revision(self.get_items(), pn, src_item)
 
         repointed, copied = [], []
         for edge in self._get_all_rows(self.table_assembly):
@@ -3070,31 +3106,49 @@ class BaserowClient:
                 repointed.append(edge["id"])
             if item_id in link_ids(edge.get("Item")) and link_id(edge.get("Contains")) is not None:
                 copied.append(edge["id"])
-        return {
+        plan = {
             "part_number": pn,
-            "next_revision": get_next_revision_str(revs[-1]),
+            "next_revision": next_rev,
             "old_state_value": src_item.get("State"),
             "repointed_edge_ids": repointed,
             "copied_child_edge_ids": copied,
         }
+        if "Disposition" in src_item:
+            plan["old_disposition_value"] = src_item.get("Disposition")
+        return plan
 
-    def add_revision(self, item_id, old_state="EOL"):
+    def add_revision(self, item_id, old_disposition=None, change_reference=None, old_state=None):
         """
-        Creates a new revision of an existing item:
-        - Same Part Number
-        - Revision incremented (A->B, Z->AA, AZ->BA, etc.)
-        - Identical BOM line fields
+        Creates a new revision of an existing item (QI-001):
+        - Same Part Number.
+        - Revision incremented in the QI-001 alphabet ABCDEFGHJKLMNPRTUVWY (A->B, H->J, Y->AA,
+          AA->AB, ...). The generated value is validated before anything is written.
+        - Identical BOM line fields; the new revision starts in 'Development' (it is not
+          released until a release record is written) and carries `change_reference`.
         - Re-points parent assembly edges (where old revision is child) to the new revision row.
         - Copies previous revision's children (contained items), preserving Measurement UoM.
         - Keeps previous revision's child edges as historical record.
-        - Retires old revision by setting its State to old_state ("EOL", "Finish Stock (Use Up)", or "Do Not Use (Discard)").
+        - Retires the old revision: State -> 'Superseded' and Disposition -> old_disposition.
         - Returns newly created item dict.
+
+        :param old_disposition: Required. One of 'Use up', 'Rework', 'Scrap',
+            'Return to supplier', 'Hold' (what happens to stock of the old revision).
+        :param change_reference: CR/PR/ECO number or short reason plus the date. Required
+            whenever the generated revision is not 'A'.
+        :param old_state: Deprecated and ignored (the old revision always becomes
+            'Superseded'). Accepted only so older callers do not crash.
         """
-        if old_state not in self.ALLOWED_REVISION_OLD_STATES:
-            raise ValueError(
-                f"Invalid old_state '{old_state}'. Allowed values are: "
-                f"{', '.join(repr(s) for s in self.ALLOWED_REVISION_OLD_STATES)}"
+        if old_state is not None and str(old_state).strip() != STATE_SUPERSEDED:
+            logger.warning(
+                f"add_revision(old_state={old_state!r}) is deprecated and ignored: "
+                f"the old revision is always set to '{STATE_SUPERSEDED}'."
             )
+        if old_disposition is None or str(old_disposition).strip() == "":
+            raise ValueError(
+                "old_disposition is required: the old revision becomes 'Superseded' and needs a "
+                f"disposition, one of: {', '.join(DISPOSITION_OPTIONS)}."
+            )
+        disposition_value = self.resolve_disposition(old_disposition)
 
         src_url = f"{self.api_url}/api/database/rows/table/{self.table_bom}/{item_id}/?user_field_names=true"
         resp = self._request("GET", src_url, headers=self.headers, timeout=10)
@@ -3105,33 +3159,23 @@ class BaserowClient:
         if not pn:
             raise ValueError("Item has no Part Number")
 
-        # Find all existing revisions for this PN
+        # Find all existing revisions for this PN and the next valid revision letter.
         all_items = self.get_items()
-        matching_revs = [
-            str(it.get("Revision")).strip().upper()
-            for it in all_items
-            if it.get("Part Number") == pn and it.get("Revision") and str(it.get("Revision")).strip().isalpha()
-        ]
+        next_rev = compute_next_revision(all_items, pn, src_item)
+        change_reference = str(change_reference).strip() if change_reference is not None else ""
+        if next_rev != "A" and not change_reference:
+            raise ValueError(
+                f"change_reference is required for revision {next_rev} (every revision after A): "
+                "give a CR/PR/ECO number or a short reason, plus the date."
+            )
+        missing = [f for f in ("Disposition", "Change reference") if f not in src_item]
+        if missing:
+            raise ValueError(
+                f"The BOM table has no {missing} field(s) yet. Create them first "
+                "(python -m app.migrate_qi001 --apply --confirm-apply)."
+            )
 
-        if not matching_revs:
-            src_rev = str(src_item.get("Revision", "")).strip().upper()
-            matching_revs = [src_rev] if src_rev and src_rev.isalpha() else ["A"]
-
-        # Sort by length then string to find highest revision
-        matching_revs.sort(key=lambda r: (len(r), r))
-        highest_rev = matching_revs[-1]
-        next_rev = get_next_revision_str(highest_rev)
-
-        # Extract original State
-        state_data = src_item.get("State")
-        src_state = "Engineerig Use"
-        if state_data:
-            if isinstance(state_data, list) and len(state_data) > 0:
-                src_state = state_data[0].get("value", "Engineerig Use") if isinstance(state_data[0], dict) else str(state_data[0])
-            elif isinstance(state_data, dict):
-                src_state = state_data.get("value", "Engineerig Use")
-            else:
-                src_state = str(state_data)
+        new_state = STATE_DEVELOPMENT
 
         create_url = f"{self.api_url}/api/database/rows/table/{self.table_bom}/?user_field_names=true"
         price_val = src_item.get("Price per unit") if src_item.get("Price per unit") is not None else src_item.get("Price")
@@ -3147,7 +3191,8 @@ class BaserowClient:
             "Part Number": pn,
             "Item description": src_item.get("Item description", ""),
             "Revision": next_rev,
-            "State": self.get_state_id(src_state) if self.get_state_id(src_state) else src_state,
+            "State": self.get_state_id(new_state) if self.get_state_id(new_state) else new_state,
+            "Change reference": change_reference,
             "Source URL": src_item.get("Source URL", ""),
             "External Part Number": src_item.get("External Part Number", ""),
             "Notes": src_item.get("Notes", ""),
@@ -3245,10 +3290,10 @@ class BaserowClient:
                     self.create_assembly(new_item_id, child_id, quantity, length, pcb_symbol, uom_id=uom_id)
                     children_copied += 1
 
-        # 3. Mark old revision state as old_state (EOL / Finish Stock / Discard)
+        # 3. Retire the old revision: Superseded with its disposition.
         eol_url = f"{self.api_url}/api/database/rows/table/{self.table_bom}/{item_id}/?user_field_names=true"
-        state_id = self.get_state_id(old_state)
-        eol_payload = {"State": state_id if state_id else old_state}
+        state_id = self.get_state_id(STATE_SUPERSEDED)
+        eol_payload = {"State": state_id if state_id else STATE_SUPERSEDED, "Disposition": disposition_value}
         self._request("PATCH", eol_url, headers=self.headers, json=eol_payload, timeout=10).raise_for_status()
 
         new_item = self._ensure_item_category(new_item_id, new_item)

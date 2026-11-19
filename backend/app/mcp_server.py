@@ -42,6 +42,19 @@ from app.baserow_client import (
 from app import backup_manager
 from app import mcp_write_guard
 from app.mcp_write_guard import GuardedClient, write_tool
+from app.qi_rules import (
+    DISPOSITION_OPTIONS,
+    LEGACY_STATE_ALIASES,
+    STATE_DEVELOPMENT,
+    STATE_RELEASED,
+    STATE_SUPERSEDED,
+    canonical_disposition,
+    canonical_state,
+    is_valid_pn,
+    released_date_error,
+    software_version_error,
+    state_requires_disposition,
+)
 from app import auth
 
 # The shared MCP token from before per-agent tokens. It still works, recorded as "agent:legacy",
@@ -614,13 +627,28 @@ def _item_has_field(client: Any, item: Optional[Dict[str, Any]], field: str) -> 
 def _resolve_lifecycle_state(client: Any, lifecycle_state: str) -> tuple[Any, Optional[str]]:
     """Resolve a lifecycle state name to the State link value. Returns (value, error)."""
     state_name = lifecycle_state.strip()
-    if state_name.lower() == "engineering use":
-        state_name = "Engineerig Use"
-    state_id = client.get_state_id(state_name) if hasattr(client, "get_state_id") else []
     states_map = getattr(client, "states_map", {}) or {}
-    matched_key = next((k for k in states_map.keys() if k.lower() == state_name.lower()), None)
+    candidates = [state_name]
+    if state_name.lower() == "engineering use":
+        # Transition only: the live DB still stores the typo 'Engineerig Use' until QI-001 is applied.
+        candidates.append("Engineerig Use")
+    alias = LEGACY_STATE_ALIASES.get(state_name.lower())
+    if alias:
+        candidates.append(alias)
+
+    matched_key = None
+    state_id = []
+    for candidate in candidates:
+        key = next((k for k in states_map.keys() if k.lower() == candidate.lower()), None)
+        sid = client.get_state_id(candidate) if hasattr(client, "get_state_id") else []
+        if sid or key:
+            state_id, matched_key = sid, key
+            break
     if not state_id and not matched_key:
-        return None, f"Invalid lifecycle_state '{lifecycle_state}'. Must be one of the values returned by list_item_lifecycle_states."
+        allowed = ", ".join(states_map.keys()) or "Development, Released, Superseded, EOL, Obsolete"
+        return None, (
+            f"Invalid lifecycle_state '{lifecycle_state}'. Must be one of: {allowed}."
+        )
     return (state_id if state_id else (matched_key or state_name)), None
 
 
@@ -651,6 +679,8 @@ def _build_item_payload(client: Any, item: Optional[Dict[str, Any]], **fields: A
         )
     text = description if description is not None else name
     if text is not None:
+        if not str(text).strip():
+            return {}, "'Item description' must not be empty."
         payload["Item description"] = text
 
     if fields.get("lifecycle_state") is not None:
@@ -701,6 +731,87 @@ def _build_item_payload(client: Any, item: Optional[Dict[str, Any]], **fields: A
         if not _item_has_field(client, item, "NRE Cost"):
             return {}, "The items table has no 'NRE Cost' field. Add a number field named 'NRE Cost' to the BOM table in Baserow first."
         payload["NRE Cost"] = float(fields["nre_cost"])
+
+    # QI-001 D-09: disposition belongs only to Superseded/EOL rows and is required there.
+    requested_state = fields.get("lifecycle_state")
+    effective_state = (
+        canonical_state(requested_state) if requested_state is not None
+        else (canonical_state(_extract_lifecycle_state(item)) if item else STATE_DEVELOPMENT)
+    )
+    disposition = fields.get("disposition")
+    existing_disposition = (item or {}).get("Disposition")
+    if disposition is not None:
+        if str(disposition).strip() == "":
+            payload["Disposition"] = None
+        else:
+            canonical = canonical_disposition(disposition)
+            if canonical is None:
+                return {}, (
+                    f"Invalid disposition '{disposition}'. Must be one of: "
+                    f"{', '.join(DISPOSITION_OPTIONS)}."
+                )
+            plain = canonical_disposition(disposition)
+            resolver = getattr(client, "resolve_disposition", None)
+            payload["Disposition"] = resolver(plain) if callable(resolver) else plain
+    if state_requires_disposition(effective_state):
+        supplied = str(disposition).strip() if disposition is not None else ""
+        if not supplied and not existing_disposition:
+            return {}, (
+                f"disposition is required when the lifecycle state is '{effective_state}'. "
+                f"Use one of: {', '.join(DISPOSITION_OPTIONS)}."
+            )
+    elif disposition not in (None, ""):
+        return {}, (
+            f"disposition is only allowed when the lifecycle state is 'Superseded' or 'EOL' "
+            f"(this item is '{effective_state}')."
+        )
+    elif item is not None and requested_state is not None and existing_disposition:
+        # Leaving Superseded/EOL clears a stale disposition.
+        payload["Disposition"] = None
+
+    # QI-001 revision record: release fields exist only on a Released revision.
+    released_by = fields.get("released_by")
+    released_date = fields.get("released_date")
+    if released_by is not None:
+        if not str(released_by).strip():
+            return {}, "'released_by' must not be empty (omit it to leave the field unchanged)."
+        payload["Released by"] = str(released_by).strip()
+    if released_date is not None:
+        date_err = released_date_error(released_date)
+        if date_err:
+            return {}, date_err
+        payload["Released date"] = str(released_date).strip()
+    if effective_state != STATE_RELEASED and (released_by not in (None, "") or released_date not in (None, "")):
+        return {}, (
+            "'released_by' and 'released_date' are only valid when the lifecycle state is 'Released'."
+        )
+    if effective_state == STATE_RELEASED and requested_state is not None:
+        final_by = released_by if released_by is not None else (item or {}).get("Released by")
+        final_date = released_date if released_date is not None else (item or {}).get("Released date")
+        if not str(final_by or "").strip() or not str(final_date or "").strip():
+            return {}, (
+                "A revision can become 'Released' only with both 'released_by' and "
+                "'released_date' set (in this call or already on the row)."
+            )
+
+    # QI-001 software version is a property of category 60 only.
+    software_version = fields.get("software_version")
+    if software_version is not None:
+        pn = str(fields.get("part_number") or (item or {}).get("Part Number") or "").strip()
+        if not pn.startswith("60-"):
+            return {}, (
+                "'software_version' is only valid for category 60 (Software) items; "
+                f"this item's Part Number is {pn or 'unknown'}."
+            )
+        sw_err = software_version_error(software_version)
+        if sw_err:
+            return {}, sw_err
+        payload["Software version"] = str(software_version).strip()
+
+    change_reference = fields.get("change_reference")
+    if change_reference is not None:
+        payload["Change reference"] = str(change_reference).strip()
+
     return payload, None
 
 
@@ -725,7 +836,8 @@ _REVISION_FILE_COPY_KEYS = ("images", "datasheets")
 _ITEM_OVERRIDE_KEYS = (
     "description", "name", "lifecycle_state", "price_per_unit", "external_pn", "manufacturer",
     "blackbox", "notes", "source_url", "sourced_by", "lot_size", "purchase_uom",
-    "consumption_uom", "purchase_kit", "nre_cost",
+    "consumption_uom", "purchase_kit", "nre_cost", "disposition",
+    "change_reference", "released_by", "released_date", "software_version",
 )
 
 _WI_LINK_FIELDS = ("Child Item", "Action Receiving Item", "Tool")
@@ -1283,7 +1395,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
         Args:
             query: Keyword for a full-text search across the item text fields (Part Number, Item description, External Part Number, Notes). A query shorter than 3 characters uses a local substring match on Part Number / name / description instead.
             category: Optional category filter matching as a case-insensitive substring of the category name (e.g. 'Electrical COTS', 'Mechanical COTS', 'Assemblies & Kits').
-            lifecycle_state: Optional lifecycle state filter matching as a case-insensitive substring (e.g. 'Production Use', 'Engineerig Use').
+            lifecycle_state: Optional lifecycle state filter matching as a case-insensitive substring (e.g. 'Development', 'Released').
             limit: Maximum number of items to return (default 50).
         """
         try:
@@ -1427,7 +1539,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
         name: str = "",
         category: str = "",
         description: str = "",
-        lifecycle_state: str = "Engineering Use",
+        lifecycle_state: str = STATE_DEVELOPMENT,
         price_per_unit: Optional[float] = None,
         external_pn: str = "",
         manufacturer: str = "",
@@ -1439,6 +1551,11 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
         consumption_uom: Optional[str] = None,
         purchase_kit: Optional[bool] = None,
         nre_cost: Optional[float] = None,
+        disposition: Optional[str] = None,
+        change_reference: Optional[str] = None,
+        released_by: Optional[str] = None,
+        released_date: Optional[str] = None,
+        software_version: Optional[str] = None,
         dry_run: bool = False
     ) -> str:
         """
@@ -1452,7 +1569,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
             name: Deprecated alias of 'description'.
             category: Not settable: Category is a read-only formula derived from the Part Number prefix (choose the prefix via part_number). Accepted for backwards compatibility; a non-empty value is ignored and reported in 'warnings'.
             description: The item description (written to 'Item description').
-            lifecycle_state: Initial state, one of the values returned by list_item_lifecycle_states (currently: Production Use, Engineerig Use, Unknown, Finish Stock (Use Up), EOL, Do Not Use (Discard)). 'Engineering Use' (the default) is accepted as an alias of the stored spelling 'Engineerig Use'. Unknown values are rejected.
+            lifecycle_state: Initial state, one of the values returned by list_item_lifecycle_states (currently: Development, Released, Superseded, EOL, Obsolete). Default 'Development'. Unknown values are rejected.
             price_per_unit: Price of one purchase lot (USD).
             external_pn: Manufacturer or vendor part number.
             manufacturer: Manufacturer name or ID (link_row).
@@ -1464,8 +1581,21 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
             consumption_uom: Consumption unit of measure: name, symbol or ID; "" clears.
             purchase_kit: Whether the item is bought as a kit whose children arrive untracked.
             nre_cost: One-off NRE cost. Works only if the items table has an 'NRE Cost' field, otherwise an error explains this.
+            disposition: Only for Superseded/EOL rows: Use up, Rework, Scrap, Return to supplier, Hold. Required for those two states, rejected for every other state.
+            change_reference: CR/PR/ECO number or short reason plus the date (revisions after A require it).
+            released_by: Person who released the design; only with lifecycle_state 'Released', and then released_date is required too.
+            released_date: Release date (YYYY-MM-DD); see released_by.
+            software_version: Software version YYYY.MM.DD; category 60 (Software) items only.
             dry_run: When true nothing is written; the response lists the writes with a before/after diff.
         """
+        if not is_valid_pn(part_number):
+            return json.dumps({
+                "error": (
+                    f"Invalid part_number '{part_number}'. Use '<prefix>-<5 digits>' "
+                    "(prefix 10/20/30/40/50/55/60/70/80/90/99, at least five digits, "
+                    "leading zeros kept; six or more digits after 99999)."
+                )
+            })
         try:
             payload, err = _build_item_payload(
                 client, None,
@@ -1478,6 +1608,9 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                 source_url=source_url, sourced_by=sourced_by, lot_size=lot_size,
                 purchase_uom=purchase_uom, consumption_uom=consumption_uom,
                 purchase_kit=purchase_kit, nre_cost=nre_cost,
+                disposition=disposition, change_reference=change_reference,
+                released_by=released_by, released_date=released_date,
+                software_version=software_version, part_number=part_number,
             )
             if err:
                 return json.dumps({"error": err})
@@ -1518,6 +1651,11 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
         consumption_uom: Optional[str] = None,
         purchase_kit: Optional[bool] = None,
         nre_cost: Optional[float] = None,
+        disposition: Optional[str] = None,
+        change_reference: Optional[str] = None,
+        released_by: Optional[str] = None,
+        released_date: Optional[str] = None,
+        software_version: Optional[str] = None,
         dry_run: bool = False
     ) -> str:
         """
@@ -1546,6 +1684,11 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
             consumption_uom: Consumption unit of measure: name, symbol or ID; "" clears.
             purchase_kit: Whether the item is bought as a kit whose children arrive untracked.
             nre_cost: One-off NRE cost. Works only if the items table has an 'NRE Cost' field, otherwise an error explains this.
+            disposition: Only for Superseded/EOL rows: Use up, Rework, Scrap, Return to supplier, Hold. Required for those two states, rejected for every other state.
+            change_reference: CR/PR/ECO number or short reason plus the date.
+            released_by: Person who released the design; only with lifecycle_state 'Released', and then released_date is required too.
+            released_date: Release date (YYYY-MM-DD); see released_by.
+            software_version: Software version YYYY.MM.DD; category 60 (Software) items only.
             dry_run: When true nothing is written; the response lists the writes with a before/after diff.
         """
         try:
@@ -1562,6 +1705,10 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                 source_url=source_url, sourced_by=sourced_by, lot_size=lot_size,
                 purchase_uom=purchase_uom, consumption_uom=consumption_uom,
                 purchase_kit=purchase_kit, nre_cost=nre_cost,
+                disposition=disposition, change_reference=change_reference,
+                released_by=released_by, released_date=released_date,
+                software_version=software_version,
+                part_number=item.get("Part Number"),
             )
             if err:
                 return json.dumps({"error": err})
@@ -1590,11 +1737,13 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
     @write_tool("create_item_revision")
     def create_item_revision(
         part_number_or_id: str,
-        old_state: str = "EOL",
+        old_disposition: str = "",
+        change_reference: str = "",
         repoint_work_instructions: bool = True,
         copy_fields: Optional[List[str]] = None,
         overrides: Optional[Dict[str, Any]] = None,
-        dry_run: bool = False
+        dry_run: bool = False,
+        old_state: Optional[str] = None
     ) -> str:
         """
         Create a new revision of an item, replacing the old revision.
@@ -1602,8 +1751,8 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
         Owner semantics:
         - When a new revision arrives, it replaces the old one. The old revision is retired
           and its parent assembly edges move to the new revision.
-        - The old revision's state is set to `old_state` (default "EOL"; allowed alternatives:
-          "Finish Stock (Use Up)", "Do Not Use (Discard)").
+        - The old revision always becomes "Superseded", with `old_disposition` recording what
+          happens to its stock (D-09: Use up, Rework, Scrap, Return to supplier, Hold).
         - Parent BOM edges where the old revision was used as a component (child) are
           re-pointed to the new revision row so the old revision appears in no parent BOM.
         - The new revision inherits a copy of the old revision's child assembly edges
@@ -1621,8 +1770,11 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
         Args:
             part_number_or_id: Part Number (e.g. '40-00127'), Full PN (e.g. '40-00127 Rev.A'),
                                or numeric Row ID of the item to revise.
-            old_state: Lifecycle state for the retired old revision. Must be exactly one of:
-                       "EOL" (default), "Finish Stock (Use Up)", "Do Not Use (Discard)".
+            old_disposition: Required. What happens to the old revision's stock: "Use up",
+                       "Rework", "Scrap", "Return to supplier" or "Hold".
+            change_reference: CR/PR/ECO number or short reason plus the date. Required whenever
+                       the generated revision is not "A" (every revision after the first).
+            old_state: Deprecated and ignored; the old revision is always "Superseded".
             repoint_work_instructions: Move WI step references from the old to the new revision (default true).
             copy_fields: Which old-revision fields the new revision keeps. None (default) keeps notes,
                          source_url, external_pn, manufacturer, price, lot_size, sourced_by,
@@ -1639,12 +1791,20 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
             JSON with action, old/new item details, repointed edge count, copied child edge count,
             work_instruction_steps_repointed (every WI step touched), applied fields and message.
         """
-        allowed_states = ("EOL", "Finish Stock (Use Up)", "Do Not Use (Discard)")
-        if old_state not in allowed_states:
+        canonical_old_disposition = canonical_disposition(old_disposition)
+        if not str(old_disposition or "").strip() or canonical_old_disposition is None:
             return json.dumps({
                 "ok": False,
-                "error": f"Invalid old_state '{old_state}'. Allowed values are: {', '.join(repr(s) for s in allowed_states)}"
+                "error": (
+                    "old_disposition is required: the old revision becomes 'Superseded' and "
+                    f"needs a disposition, one of: {', '.join(DISPOSITION_OPTIONS)}."
+                )
             })
+        if old_state is not None and str(old_state).strip() != STATE_SUPERSEDED:
+            logger.warning(
+                "create_item_revision(old_state=%r) is deprecated and ignored; "
+                "the old revision is always set to 'Superseded'.", old_state,
+            )
 
         try:
             item = _find_item_by_pn_or_id(client, part_number_or_id)
@@ -1679,7 +1839,24 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                 if item.get("Revision") else item.get("Part Number", f"Item #{old_id}")
             )
 
-            new_item = client.add_revision(old_id, old_state=old_state)
+            plan = client.plan_revision(old_id) if hasattr(client, "plan_revision") else {}
+            next_rev = str(plan.get("next_revision") or "").strip()
+            change_reference = str(change_reference or "").strip()
+            if next_rev and next_rev != "A" and not change_reference:
+                return json.dumps({
+                    "ok": False,
+                    "error": (
+                        f"change_reference is required for revision {next_rev} "
+                        "(every revision after A): give a CR/PR/ECO number or a short reason, plus the date."
+                    )
+                })
+
+            new_item = client.add_revision(
+                old_id,
+                old_disposition=canonical_old_disposition,
+                change_reference=change_reference,
+                old_state=old_state,
+            )
             if not new_item or not isinstance(new_item, dict):
                 return json.dumps({
                     "ok": False,
@@ -1718,7 +1895,8 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
             old_info: Dict[str, Any] = {
                 "id": old_id,
                 "full_pn": old_full_pn,
-                "state": old_state
+                "state": STATE_SUPERSEDED,
+                "disposition": canonical_old_disposition,
             }
             if "_ambiguous_matches" in item:
                 old_info["_ambiguous_matches"] = item["_ambiguous_matches"]
@@ -1742,7 +1920,8 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                     f"Created revision {new_rev} ({new_full_pn}) replacing {old_full_pn}. "
                     f"Repointed {edges_repointed} parent edge(s), copied {children_copied} child edge(s), "
                     f"repointed {len(wi_steps)} work-instruction step(s). "
-                    f"Old revision retired to '{old_state}'."
+                    f"Old revision retired to '{STATE_SUPERSEDED}' with disposition "
+                    f"'{canonical_old_disposition}'."
                 )
             }
             if "_ambiguous_matches" in item:
@@ -3512,7 +3691,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
     @tool()
     def list_item_lifecycle_states() -> str:
         """
-        List the authoritative item lifecycle states from the database. Note that 'Engineerig Use' is the literal stored value (database spelling).
+        List the authoritative item lifecycle states from the database (QI-001: Development, Released, Superseded, EOL, Obsolete).
         """
         try:
             states = client.states_map if hasattr(client, "states_map") and client.states_map else {}

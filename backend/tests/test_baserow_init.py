@@ -164,7 +164,7 @@ def test_seed_default_data_pn_categories_and_states(monkeypatch, tmp_path):
         seeded = seed_default_data("http://localhost:7070", {"Authorization": "Token t"}, table_ids)
         assert len(seeded) > 0
         assert any("PN Category 10" in s for s in seeded)
-        assert any("Item State: Production Use" in s for s in seeded)
+        assert any("Item State: Development" in s for s in seeded)
         assert any("Problem Definitions file created (empty)" in s for s in seeded)
 
 

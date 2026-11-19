@@ -39,7 +39,8 @@ TABLE_ENV = {
 }
 
 STATES = {"Production Use": 1, "Engineerig Use": 2, "Unknown": 3,
-          "Finish Stock (Use Up)": 4, "EOL": 5, "Do Not Use (Discard)": 6}
+          "Finish Stock (Use Up)": 4, "EOL": 5, "Do Not Use (Discard)": 6,
+          "Development": 7, "Released": 8, "Superseded": 9, "Obsolete": 10}
 SOURCED_BY_OPTIONS = [
     {"id": 3001, "value": "Purchased by Contractor"},
     {"id": 3002, "value": "Produced by Contractor"},
@@ -169,7 +170,8 @@ class FakeBaserow:
                          "Sourced By": None, "Purchase UoM": [], "Consumption UoM": [],
                          "Manufacturer": [], "State": [], "External Part Number": "",
                          "Blackbox": False, "Purchase Kit": False, "Price per unit": None,
-                         "Item description": "", "Revision": "", "PN Category": []})
+                         "Item description": "", "Revision": "", "PN Category": [],
+                         "Disposition": None, "Change reference": ""})
         if table == TABLE_INSTRUCTIONS:
             base.update({"Child Item": [], "Tool": [], "Action Receiving Item": [], "Photo": [],
                          "Toll Map": "", "Tool Map": "", "Action": "", "Description": ""})
