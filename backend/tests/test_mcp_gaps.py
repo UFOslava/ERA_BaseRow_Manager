@@ -16,7 +16,7 @@ from app.mcp_server import create_mcp_server
 from app import mcp_write_guard
 from tests.fake_baserow import (
     FakeBaserow, TABLE_ENV, TABLE_BOM, TABLE_ASSEMBLY, TABLE_INSTRUCTIONS,
-    TABLE_MANUFACTURERS, TABLE_SUPPLIERS, STATES,
+    TABLE_MANUFACTURERS, TABLE_SUPPLIERS, STATES, TABLE_APPROVED_MANUFACTURERS,
 )
 
 FAN_B = 20
@@ -822,3 +822,48 @@ def test_directory_deletes_honour_dry_run(env):
     assert call("delete_manufacturer", manufacturer="NMB", dry_run=True)["would_write"][0]["row_id"] == 1
     assert call("delete_contact", contact="Jo Sales", dry_run=True)["would_write"][0]["row_id"] == 5
     assert fake.checksum() == before
+
+# ---------------------------------------------------------------- QI-001 approved manufacturers
+def test_approved_manufacturer_crud_and_item_flags(env):
+    fake, _, call = env
+    res = call(
+        "add_approved_manufacturer",
+        part_number_or_id="40-00014 Rev.B",
+        manufacturer="NMB",
+        mpn="NMB-3110KL",
+        suppliers=["Mouser"],
+        status="Approved",
+        evaluation_reference="CERT-1",
+        source_url="https://example.com/nmb",
+    )
+    assert res.get("ok") is True, res
+    row_id = res["approved_manufacturer"]["id"]
+
+    listed = call("list_approved_manufacturers", part_number_or_id="40-00014 Rev.B")
+    assert listed["count"] == 1, listed
+    approved = listed["approved_manufacturers"][0]
+    assert approved["MPN"] == "NMB-3110KL"
+    assert approved["Status"]["value"] == "Approved"
+    assert approved["Suppliers"][0]["value"] == "Mouser"
+
+    duplicate = call(
+        "add_approved_manufacturer", part_number_or_id="40-00014 Rev.B",
+        manufacturer="NMB", mpn="NMB-3110KL",
+    )
+    assert "already has" in duplicate["error"]
+
+    updated = call("update_approved_manufacturer", row_id=str(row_id), mpn="NMB-3110KL-A", status="Alternate")
+    assert updated.get("ok") is True, updated
+    assert row(fake, TABLE_APPROVED_MANUFACTURERS, row_id)["MPN"] == "NMB-3110KL-A"
+
+    flags = call(
+        "update_item", part_number_or_id=str(FAN_B), serialized=True,
+        lot_controlled=True, critical_component=True,
+        critical_component_list_item_no="CC-7",
+    )
+    assert "error" not in flags, flags
+    updated_row = row(fake, TABLE_BOM, FAN_B)
+    assert updated_row["Serialized"] is True
+    assert updated_row["Lot-controlled"] is True
+    assert updated_row["Critical component"] is True
+    assert updated_row["Critical component list item no."] == "CC-7"

@@ -273,6 +273,10 @@ def _ensure_fields(api_url, headers, bom_id, apply):
         {"name": "Released by", "type": "text"},
         {"name": "Released date", "type": "date"},
         {"name": "Software version", "type": "text"},
+        {"name": "Serialized", "type": "boolean"},
+        {"name": "Lot-controlled", "type": "boolean"},
+        {"name": "Critical component", "type": "boolean"},
+        {"name": "Critical component list item no.", "type": "text"},
     ]
     added = []
     for spec in wanted:
@@ -287,6 +291,141 @@ def _ensure_fields(api_url, headers, bom_id, apply):
                 timeout=20,
             ).raise_for_status()
     return added
+
+
+def _ensure_approved_table(api_url, headers, db_id, apply):
+    """Create the Approved Manufacturers table and fields when absent. Returns (table_id, actions)."""
+    actions = []
+    tables = requests.get(
+        f"{api_url}/api/database/tables/database/{db_id}/", headers=headers, timeout=15
+    ).json()
+    table = next((t for t in tables if t.get("name") == "Approved Manufacturers"), None)
+    if table is None:
+        actions.append("create table Approved Manufacturers")
+        if not apply:
+            return None, actions
+        resp = requests.post(
+            f"{api_url}/api/database/tables/database/{db_id}/",
+            headers=headers,
+            json={"name": "Approved Manufacturers"},
+            timeout=20,
+        )
+        resp.raise_for_status()
+        table = resp.json()
+
+    table_id = str(table["id"])
+    fields = {f.get("name") for f in _fields(api_url, headers, table_id)}
+    wanted = [
+        {"name": "Item", "type": "link_row", "link_row_table_id": int(os.getenv("BASEROW_TABLE_BOM", "508"))},
+        {"name": "Manufacturer", "type": "link_row", "link_row_table_id": int(os.getenv("BASEROW_TABLE_MANUFACTURERS", "683"))},
+        {"name": "MPN", "type": "text"},
+        {"name": "Suppliers", "type": "link_row", "link_row_table_id": int(os.getenv("BASEROW_TABLE_SUPPLIERS", "682"))},
+        {"name": "Status", "type": "single_select",
+         "select_options": [{"value": s} for s in ("Approved", "Alternate", "Not approved")]},
+        {"name": "Evaluation reference", "type": "text"},
+        {"name": "Source URL", "type": "url"},
+    ]
+    for spec in wanted:
+        if spec["name"] in fields:
+            continue
+        actions.append(f"add field {spec['name']}")
+        if apply:
+            requests.post(
+                f"{api_url}/api/database/fields/table/{table_id}/",
+                headers=headers,
+                json=spec,
+                timeout=20,
+            ).raise_for_status()
+    return table_id, actions
+
+
+def _propose_approved_manufacturers(bom_rows, manufacturers, existing):
+    suppliers_by_mfg = {}
+    for mfg in manufacturers:
+        links = mfg.get("Suppliers") or []
+        suppliers_by_mfg[mfg["id"]] = [v.get("id") if isinstance(v, dict) else v for v in links]
+
+    existing_keys = set()
+    for row in existing:
+        keys = []
+        for link in row.get("Item") or []:
+            keys.append(link.get("id") if isinstance(link, dict) else link)
+        for mfg_link in row.get("Manufacturer") or []:
+            keys.append(mfg_link.get("id") if isinstance(mfg_link, dict) else mfg_link)
+        if keys:
+            existing_keys.add((keys[0] if keys else None,
+                               keys[1] if len(keys) > 1 else None,
+                               str(row.get("MPN") or "").strip().lower()))
+
+    proposals = []
+    for item in bom_rows:
+        mfg_links = item.get("Manufacturer") or []
+        mpn = str(item.get("External Part Number") or "").strip()
+        source = str(item.get("Source URL") or "").strip()
+        if not (mfg_links or mpn or source):
+            continue
+        if not mfg_links:
+            proposals.append({
+                "item_id": item.get("id"),
+                "pn": item.get("Part Number"),
+                "rev": item.get("Revision"),
+                "manufacturer_id": None,
+                "manufacturer": "",
+                "mpn": mpn,
+                "supplier_ids": [],
+                "status": "Approved",
+                "evaluation_reference": "",
+                "source_url": source,
+                "needs_review": True,
+                "reason": "no manufacturer on the item; review before approving",
+            })
+            continue
+        for link in mfg_links:
+            mfg_id = link.get("id") if isinstance(link, dict) else link
+            mfg_name = link.get("value") if isinstance(link, dict) else ""
+            key = (item.get("id"), mfg_id, mpn.lower())
+            if key in existing_keys:
+                continue
+            proposals.append({
+                "item_id": item.get("id"),
+                "pn": item.get("Part Number"),
+                "rev": item.get("Revision"),
+                "manufacturer_id": mfg_id,
+                "manufacturer": mfg_name or str(mfg_id),
+                "mpn": mpn,
+                "supplier_ids": suppliers_by_mfg.get(mfg_id, []),
+                "status": "Approved",
+                "evaluation_reference": "",
+                "source_url": source,
+                "needs_review": False,
+                "reason": "from the legacy Manufacturer / External Part Number / Source URL fields",
+            })
+    return proposals
+
+
+def _apply_approved_manufacturers(api_url, headers, table_id, proposals):
+    created = 0
+    for p in proposals:
+        if p.get("manufacturer_id") is None:
+            continue
+        payload = {
+            "Name": f"{p['pn']} Rev.{p['rev']} / {p['manufacturer']} / {p['mpn']}".strip(" /"),
+            "Item": [p["item_id"]],
+            "Manufacturer": [p["manufacturer_id"]],
+            "MPN": p["mpn"],
+            "Suppliers": p.get("supplier_ids") or [],
+            "Status": p["status"],
+            "Evaluation reference": p.get("evaluation_reference") or "",
+            "Source URL": p.get("source_url") or "",
+        }
+        requests.post(
+            f"{api_url}/api/database/rows/table/{table_id}/?user_field_names=true",
+            headers=headers,
+            json=payload,
+            timeout=15,
+        ).raise_for_status()
+        created += 1
+    return created
 
 
 def _select_option_id(field: dict, value: str):
@@ -359,7 +498,14 @@ def main(argv=None):
     print(f"State rows to add: {added_states or 'none'}")
     print(f"BOM fields to add: {added_fields or 'none'}")
 
+    approved_table_id, approved_actions = _ensure_approved_table(api_url, headers, db_id, args.apply)
+    print(f"Approved Manufacturers schema actions: {approved_actions or 'none'}")
+
     rows = _all_rows(api_url, headers, bom_id)
+    manufacturers_id = _table_id(api_url, headers, db_id, "BASEROW_TABLE_MANUFACTURERS", "Manufacturers")
+    manufacturers = _all_rows(api_url, headers, manufacturers_id)
+    existing_approved = _all_rows(api_url, headers, approved_table_id) if approved_table_id else []
+    approved_proposals = _propose_approved_manufacturers(rows, manufacturers, existing_approved)
     report = _propose_states(rows)
     summary = _summary(report)
     needs_review = [r for r in report if r["needs_review"]]
@@ -373,16 +519,28 @@ def main(argv=None):
             "needs_review": len(needs_review),
             "summary": summary,
             "items": report,
+            "approved_manufacturers": {
+                "proposed": len(approved_proposals),
+                "needs_review": sum(1 for p in approved_proposals if p.get("needs_review")),
+                "items": approved_proposals,
+            },
         }, f, indent=2)
 
     print(f"Items: {len(report)}; needs review: {len(needs_review)}")
     for row in summary:
         print(f"  {row['from'] or '(empty)'} -> {row['to']}: {row['count']}")
+    print(
+        f"Approved manufacturer rows proposed: {len(approved_proposals)} "
+        f"(needs review: {sum(1 for p in approved_proposals if p.get('needs_review'))})"
+    )
     print(f"Report: {args.report}")
 
     if args.apply:
         changed = _apply_report(api_url, headers, bom_id, states_id, report)
         print(f"Applied {changed} row update(s).")
+        if approved_table_id:
+            created = _apply_approved_manufacturers(api_url, headers, approved_table_id, approved_proposals)
+            print(f"Created {created} approved-manufacturer row(s).")
     else:
         print("Dry run only: nothing was written. Review the report, then re-run with --apply --confirm-apply.")
     return 0

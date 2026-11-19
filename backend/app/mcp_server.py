@@ -688,6 +688,19 @@ def _build_item_payload(client: Any, item: Optional[Dict[str, Any]], **fields: A
             return {}, "The items table has no 'NRE Cost' field. Add a number field named 'NRE Cost' to the BOM table in Baserow first."
         payload["NRE Cost"] = float(fields["nre_cost"])
 
+    # QI-001 traceability flags.
+    for arg, field in (
+        ("serialized", "Serialized"),
+        ("lot_controlled", "Lot-controlled"),
+        ("critical_component", "Critical component"),
+    ):
+        if fields.get(arg) is not None:
+            payload[field] = bool(fields[arg])
+    if fields.get("critical_component_list_item_no") is not None:
+        payload["Critical component list item no."] = str(
+            fields["critical_component_list_item_no"]
+        ).strip()
+
     # QI-001 D-09: disposition belongs only to Superseded/EOL rows and is required there.
     requested_state = fields.get("lifecycle_state")
     effective_state = (
@@ -794,6 +807,7 @@ _ITEM_OVERRIDE_KEYS = (
     "blackbox", "notes", "source_url", "sourced_by", "lot_size", "purchase_uom",
     "consumption_uom", "purchase_kit", "nre_cost", "disposition",
     "change_reference", "released_by", "released_date", "software_version",
+    "serialized", "lot_controlled", "critical_component", "critical_component_list_item_no",
 )
 
 _WI_LINK_FIELDS = ("Child Item", "Action Receiving Item", "Tool")
@@ -1512,6 +1526,10 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
         released_by: Optional[str] = None,
         released_date: Optional[str] = None,
         software_version: Optional[str] = None,
+        serialized: Optional[bool] = None,
+        lot_controlled: Optional[bool] = None,
+        critical_component: Optional[bool] = None,
+        critical_component_list_item_no: Optional[str] = None,
         dry_run: bool = False
     ) -> str:
         """
@@ -1542,6 +1560,10 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
             released_by: Person who released the design; only with lifecycle_state 'Released', and then released_date is required too.
             released_date: Release date (YYYY-MM-DD); see released_by.
             software_version: Software version YYYY.MM.DD; category 60 (Software) items only.
+            serialized: Whether each unit carries its own serial number.
+            lot_controlled: Whether incoming material is tracked by lot.
+            critical_component: Whether the part is on the critical-component list.
+            critical_component_list_item_no: The critical-component list item number.
             dry_run: When true nothing is written; the response lists the writes with a before/after diff.
         """
         if not is_valid_pn(part_number):
@@ -1567,6 +1589,9 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                 disposition=disposition, change_reference=change_reference,
                 released_by=released_by, released_date=released_date,
                 software_version=software_version, part_number=part_number,
+                serialized=serialized, lot_controlled=lot_controlled,
+                critical_component=critical_component,
+                critical_component_list_item_no=critical_component_list_item_no,
             )
             if err:
                 return json.dumps({"error": err})
@@ -1612,6 +1637,10 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
         released_by: Optional[str] = None,
         released_date: Optional[str] = None,
         software_version: Optional[str] = None,
+        serialized: Optional[bool] = None,
+        lot_controlled: Optional[bool] = None,
+        critical_component: Optional[bool] = None,
+        critical_component_list_item_no: Optional[str] = None,
         dry_run: bool = False
     ) -> str:
         """
@@ -1645,6 +1674,10 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
             released_by: Person who released the design; only with lifecycle_state 'Released', and then released_date is required too.
             released_date: Release date (YYYY-MM-DD); see released_by.
             software_version: Software version YYYY.MM.DD; category 60 (Software) items only.
+            serialized: Whether each unit carries its own serial number.
+            lot_controlled: Whether incoming material is tracked by lot.
+            critical_component: Whether the part is on the critical-component list.
+            critical_component_list_item_no: The critical-component list item number.
             dry_run: When true nothing is written; the response lists the writes with a before/after diff.
         """
         try:
@@ -1664,6 +1697,9 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                 disposition=disposition, change_reference=change_reference,
                 released_by=released_by, released_date=released_date,
                 software_version=software_version,
+                serialized=serialized, lot_controlled=lot_controlled,
+                critical_component=critical_component,
+                critical_component_list_item_no=critical_component_list_item_no,
                 part_number=item.get("Part Number"),
             )
             if err:
@@ -4294,6 +4330,168 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                 "ok": False,
                 "error": f"Failed to delete contact '{contact}': {str(e)}"
             }, indent=2)
+
+    # =========================================================================
+    # TOOLS - APPROVED MANUFACTURERS (QI-001 D-07)
+    # =========================================================================
+
+    _APPROVED_STATUSES = ("Approved", "Alternate", "Not approved")
+
+    @tool()
+    def list_approved_manufacturers(part_number_or_id: str) -> str:
+        """
+        List the approved-manufacturer rows for one item revision.
+
+        A row records one approved manufacturer and its MPN for a specific item revision,
+        plus the suppliers that source it. The legacy item fields 'Manufacturer' and
+        'External Part Number' are read-only during the QI-001 migration.
+
+        Args:
+            part_number_or_id: Item Part Number, Full PN or row ID.
+        """
+        try:
+            item = _find_item_by_pn_or_id(client, part_number_or_id)
+            if not item:
+                return json.dumps({"error": f"Item '{part_number_or_id}' not found."})
+            rows = client.get_approved_manufacturers(item["id"])
+            return json.dumps({
+                "item": {
+                    "id": item["id"],
+                    "full_pn": item.get("Full PN"),
+                    "part_number": item.get("Part Number"),
+                    "revision": item.get("Revision"),
+                },
+                "count": len(rows),
+                "approved_manufacturers": rows,
+            }, indent=2, default=str)
+        except Exception as e:
+            logger.exception("MCP tool 'list_approved_manufacturers' failed")
+            return json.dumps({"error": f"Failed to list approved manufacturers: {str(e)}"})
+
+    @tool()
+    @write_tool("add_approved_manufacturer")
+    def add_approved_manufacturer(
+        part_number_or_id: str,
+        manufacturer: str,
+        mpn: str = "",
+        suppliers: Optional[List[Any]] = None,
+        status: str = "Approved",
+        evaluation_reference: str = "",
+        source_url: str = "",
+        dry_run: bool = False
+    ) -> str:
+        """
+        Approve a manufacturer (and its MPN) for a specific item revision.
+
+        Args:
+            part_number_or_id: Item Part Number, Full PN or row ID.
+            manufacturer: Manufacturer name or row ID.
+            mpn: The manufacturer's full ordering code, including suffixes.
+            suppliers: One or more supplier names or row IDs that source this MPN.
+            status: Approved (default), Alternate or Not approved.
+            evaluation_reference: Certificate/test-lab reference for critical components.
+            source_url: Manufacturer product page for this MPN.
+            dry_run: When true nothing is written; the response previews the write.
+        """
+        try:
+            item = _find_item_by_pn_or_id(client, part_number_or_id)
+            if not item:
+                return json.dumps({"error": f"Item '{part_number_or_id}' not found."})
+            mfg_ids = _resolve_manufacturer(client, manufacturer)
+            if not mfg_ids:
+                return json.dumps({"error": f"Could not resolve manufacturer '{manufacturer}'."})
+            canonical_status = next((s for s in _APPROVED_STATUSES if s.lower() == str(status).strip().lower()), None)
+            if canonical_status is None:
+                return json.dumps({"error": f"Invalid status '{status}'. Must be one of: {', '.join(_APPROVED_STATUSES)}."})
+            supplier_ids, unresolved = _resolve_link_list(client, suppliers or [], _resolve_supplier)
+            if unresolved:
+                return json.dumps({"error": f"Could not resolve supplier(s): {unresolved}."})
+
+            wanted_mpn = str(mpn or "").strip().lower()
+            for row in client.get_approved_manufacturers(item["id"]):
+                same_mfg = any(
+                    (v.get("id") if isinstance(v, dict) else v) == mfg_ids[0]
+                    for v in (row.get("Manufacturer") or [])
+                )
+                if same_mfg and str(row.get("MPN") or "").strip().lower() == wanted_mpn:
+                    return json.dumps({
+                        "error": "This item already has that manufacturer and MPN.",
+                        "existing_row_id": row.get("id"),
+                    })
+
+            payload = {
+                "Name": f"{item.get('Full PN') or item.get('Part Number')} / {manufacturer} / {mpn}".strip(" /"),
+                "Item": [item["id"]],
+                "Manufacturer": mfg_ids,
+                "MPN": str(mpn or "").strip(),
+                "Suppliers": supplier_ids,
+                "Status": canonical_status,
+                "Evaluation reference": str(evaluation_reference or "").strip(),
+                "Source URL": str(source_url or "").strip(),
+            }
+            created = client.create_approved_manufacturer(payload)
+            return json.dumps({
+                "ok": True,
+                "message": f"Approved {manufacturer} for {item.get('Full PN') or item.get('Part Number')}.",
+                "approved_manufacturer": created,
+            }, indent=2, default=str)
+        except Exception as e:
+            logger.exception("MCP tool 'add_approved_manufacturer' failed")
+            return json.dumps({"error": f"Failed to add approved manufacturer: {str(e)}"})
+
+    @tool()
+    @write_tool("update_approved_manufacturer")
+    def update_approved_manufacturer(
+        row_id: str,
+        mpn: Optional[str] = None,
+        suppliers: Optional[List[Any]] = None,
+        status: Optional[str] = None,
+        evaluation_reference: Optional[str] = None,
+        source_url: Optional[str] = None,
+        dry_run: bool = False
+    ) -> str:
+        """
+        Update one approved-manufacturer row (by its row ID).
+
+        Args:
+            row_id: Approved Manufacturers row ID.
+            mpn: New manufacturer ordering code.
+            suppliers: Replacement supplier list (empty list clears).
+            status: Approved, Alternate or Not approved.
+            evaluation_reference: Certificate/test-lab reference.
+            source_url: Manufacturer product page.
+            dry_run: When true nothing is written; the response previews the write.
+        """
+        payload: Dict[str, Any] = {}
+        if mpn is not None:
+            payload["MPN"] = str(mpn).strip()
+        if suppliers is not None:
+            supplier_ids, unresolved = _resolve_link_list(client, suppliers, _resolve_supplier)
+            if unresolved:
+                return json.dumps({"error": f"Could not resolve supplier(s): {unresolved}."})
+            payload["Suppliers"] = supplier_ids
+        if status is not None:
+            canonical_status = next((s for s in _APPROVED_STATUSES if s.lower() == str(status).strip().lower()), None)
+            if canonical_status is None:
+                return json.dumps({"error": f"Invalid status '{status}'. Must be one of: {', '.join(_APPROVED_STATUSES)}."})
+            payload["Status"] = canonical_status
+        if evaluation_reference is not None:
+            payload["Evaluation reference"] = str(evaluation_reference).strip()
+        if source_url is not None:
+            payload["Source URL"] = str(source_url).strip()
+        if not payload:
+            return json.dumps({"message": "No fields provided to update."})
+        try:
+            updated = client.update_approved_manufacturer(row_id, payload)
+            return json.dumps({
+                "ok": True,
+                "message": f"Updated approved manufacturer #{row_id}.",
+                "updated_fields": list(payload),
+                "approved_manufacturer": updated,
+            }, indent=2, default=str)
+        except Exception as e:
+            logger.exception("MCP tool 'update_approved_manufacturer' failed")
+            return json.dumps({"error": f"Failed to update approved manufacturer: {str(e)}"})
 
     # =========================================================================
     # TOOLS - FILE ATTACHMENTS (DATASHEETS, IMAGES, LOGOS)

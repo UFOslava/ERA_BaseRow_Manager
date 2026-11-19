@@ -24,6 +24,7 @@ TABLE_SUPPLIERS = "682"
 TABLE_CONTACTS = "684"
 TABLE_UOM = "48540"
 TABLE_STATES = "48537"
+TABLE_APPROVED_MANUFACTURERS = "48541"
 
 TABLE_ENV = {
     "BASEROW_TABLE_BOM": TABLE_BOM,
@@ -36,6 +37,7 @@ TABLE_ENV = {
     "BASEROW_TABLE_SUPPLIERS": TABLE_SUPPLIERS,
     "BASEROW_TABLE_CONTACTS": TABLE_CONTACTS,
     "BASEROW_TABLE_UOM": TABLE_UOM,
+    "BASEROW_TABLE_APPROVED_MANUFACTURERS": TABLE_APPROVED_MANUFACTURERS,
 }
 
 STATES = {"Production Use": 1, "Engineerig Use": 2, "Unknown": 3,
@@ -59,6 +61,8 @@ LINK_FIELDS = {
     TABLE_MANUFACTURERS: {"Suppliers": TABLE_SUPPLIERS},
     TABLE_SUPPLIERS: {"Imports From": TABLE_MANUFACTURERS, "Contacts": TABLE_CONTACTS},
     TABLE_CONTACTS: {"Suppliers": TABLE_SUPPLIERS},
+    TABLE_APPROVED_MANUFACTURERS: {"Item": TABLE_BOM, "Manufacturer": TABLE_MANUFACTURERS,
+                                   "Suppliers": TABLE_SUPPLIERS},
 }
 FILE_FIELDS = {
     TABLE_BOM: ("Image", "Datasheet"),
@@ -66,7 +70,14 @@ FILE_FIELDS = {
     TABLE_MANUFACTURERS: ("Logo",),
     TABLE_SUPPLIERS: ("Logo",),
 }
-SELECT_FIELDS = {TABLE_BOM: {"Sourced By": SOURCED_BY_OPTIONS}}
+SELECT_FIELDS = {
+    TABLE_BOM: {"Sourced By": SOURCED_BY_OPTIONS},
+    TABLE_APPROVED_MANUFACTURERS: {"Status": [
+        {"id": 4101, "value": "Approved"},
+        {"id": 4102, "value": "Alternate"},
+        {"id": 4103, "value": "Not approved"},
+    ]},
+}
 
 
 class FakeResponse:
@@ -95,7 +106,8 @@ class FakeBaserow:
 
     def __init__(self):
         self.tables = {t: {} for t in (TABLE_BOM, TABLE_ASSEMBLY, TABLE_INSTRUCTIONS,
-                                       TABLE_MANUFACTURERS, TABLE_SUPPLIERS, TABLE_CONTACTS)}
+                                       TABLE_MANUFACTURERS, TABLE_SUPPLIERS, TABLE_CONTACTS,
+                                       TABLE_APPROVED_MANUFACTURERS)}
         symbols = {3: "pcs", 4: "mm", 5: "cm", 6: "m"}
         self.tables[TABLE_UOM] = {i: {"id": i, "Name": n, "Symbol": symbols[i]} for i, n in UOMS.items()}
         self.tables[TABLE_STATES] = {i: {"id": i, "Name": n} for n, i in STATES.items()}

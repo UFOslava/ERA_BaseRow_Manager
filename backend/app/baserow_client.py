@@ -858,6 +858,7 @@ class BaserowClient:
         self.table_manufacturers = os.getenv("BASEROW_TABLE_MANUFACTURERS", "683")
         self.table_suppliers = os.getenv("BASEROW_TABLE_SUPPLIERS", "682")
         self.table_contacts = os.getenv("BASEROW_TABLE_CONTACTS", "684")
+        self.table_approved_manufacturers = os.getenv("BASEROW_TABLE_APPROVED_MANUFACTURERS", "")
         self.table_uom = os.getenv("BASEROW_TABLE_UOM", "48540")
         self.scanner = ProblemScanner()
         self.rules_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "category_rules.json")
@@ -890,6 +891,7 @@ class BaserowClient:
         self.table_manufacturers = os.getenv("BASEROW_TABLE_MANUFACTURERS", "683")
         self.table_suppliers = os.getenv("BASEROW_TABLE_SUPPLIERS", "682")
         self.table_contacts = os.getenv("BASEROW_TABLE_CONTACTS", "684")
+        self.table_approved_manufacturers = os.getenv("BASEROW_TABLE_APPROVED_MANUFACTURERS", "")
         self.table_uom = os.getenv("BASEROW_TABLE_UOM", "48540")
         self._assembly_quantity_decimals = None
 
@@ -2400,6 +2402,57 @@ class BaserowClient:
         response = self._request("DELETE", url, headers=self.headers, timeout=10)
         response.raise_for_status()
         return True
+
+    # ------------------------------------------------------------------ approved manufacturers
+
+    def _approved_table(self):
+        if not self.table_approved_manufacturers:
+            raise ValueError(
+                "The 'Approved Manufacturers' table is not configured. Set "
+                "BASEROW_TABLE_APPROVED_MANUFACTURERS or run the QI-001 schema migration."
+            )
+        return self.table_approved_manufacturers
+
+    def get_approved_manufacturers(self, item_id=None):
+        """All approved-manufacturer rows, optionally for one item revision."""
+        rows = self._get_all_rows(self._approved_table())
+        if item_id is None:
+            return rows
+        out = []
+        for row in rows:
+            for link in row.get("Item") or []:
+                if (link.get("id") if isinstance(link, dict) else link) == item_id:
+                    out.append(row)
+                    break
+        return out
+
+    def create_approved_manufacturer(self, data):
+        payload = {}
+        for key in ("Name", "MPN", "Status", "Evaluation reference", "Source URL"):
+            if key in data:
+                payload[key] = data[key]
+        for key in ("Item", "Manufacturer", "Suppliers"):
+            if key in data:
+                value = data[key] or []
+                payload[key] = [v.get("id") if isinstance(v, dict) else v for v in value]
+        url = f"{self.api_url}/api/database/rows/table/{self._approved_table()}/?user_field_names=true"
+        response = self._request("POST", url, headers=self.headers, json=payload, timeout=10)
+        response.raise_for_status()
+        return response.json()
+
+    def update_approved_manufacturer(self, row_id, data):
+        payload = {}
+        for key in ("Name", "MPN", "Status", "Evaluation reference", "Source URL"):
+            if key in data:
+                payload[key] = data[key]
+        for key in ("Item", "Manufacturer", "Suppliers"):
+            if key in data:
+                value = data[key] or []
+                payload[key] = [v.get("id") if isinstance(v, dict) else v for v in value]
+        url = f"{self.api_url}/api/database/rows/table/{self._approved_table()}/{row_id}/?user_field_names=true"
+        response = self._request("PATCH", url, headers=self.headers, json=payload, timeout=10)
+        response.raise_for_status()
+        return response.json()
 
     def get_suppliers(self):
         """Fetch all rows from the Suppliers table."""
