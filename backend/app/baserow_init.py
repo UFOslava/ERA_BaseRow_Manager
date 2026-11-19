@@ -34,6 +34,13 @@ ERA_SCHEMA_DEFINITIONS = {
             {"name": "Blackbox", "type": "boolean"},
             {"name": "Purchase Kit", "type": "boolean", "aliases": ["Kit", "PurchaseKit", "Purchase kit"]},
             {"name": "Search helper", "type": "formula", "aliases": ["Search Helper"]},
+            # QI-001 revision record and disposition fields
+            {"name": "Disposition", "type": "single_select",
+             "select_options": ["Use up", "Rework", "Scrap", "Return to supplier", "Hold"]},
+            {"name": "Change reference", "type": "text", "aliases": ["Change Reference", "Change ref", "ECO"]},
+            {"name": "Released by", "type": "text", "aliases": ["Released By"]},
+            {"name": "Released date", "type": "date", "aliases": ["Released Date", "Release date"]},
+            {"name": "Software version", "type": "text", "aliases": ["Software Version", "SW version"]},
         ]
     },
     "Assembly": {
@@ -159,13 +166,22 @@ DEFAULT_PN_CATEGORIES = [
     {"Prefix": "99", "Name": "Prototype", "Color": "#f97316"},
 ]
 
+# QI-001 D-08 canonical item lifecycle states (see app/qi_rules.py).
 DEFAULT_STATES = [
-    {"Name": "Production Use", "Color": "#00FF00"},
-    {"Name": "Engineerig Use", "Color": "hsl(210, 75%, 50%)"},
-    {"Name": "Unknown", "Color": "hsl(0, 0%, 60%)"},
-    {"Name": "Finish Stock (Use Up)", "Color": "hsl(38, 95%, 50%)"},
-    {"Name": "EOL", "Color": "hsl(25, 75%, 45%)"},
-    {"Name": "Do Not Use (Discard)", "Color": "hsl(355, 80%, 50%)"},
+    {"Name": "Development", "Color": "hsl(210, 75%, 50%)"},  # current revision, design not released
+    {"Name": "Released", "Color": "hsl(130, 65%, 40%)"},     # approved for production and sale
+    {"Name": "Superseded", "Color": "hsl(38, 95%, 50%)"},    # replaced by a newer revision of the same PN
+    {"Name": "EOL", "Color": "hsl(25, 75%, 45%)"},           # phase-out without a successor
+    {"Name": "Obsolete", "Color": "hsl(0, 0%, 55%)"},        # no use, no stock; history only
+]
+
+# QI-001 D-09 disposition options of the BOM 'Disposition' single-select field.
+DISPOSITION_SELECT_OPTIONS = [
+    {"value": "Use up", "color": "light-green"},
+    {"value": "Rework", "color": "light-blue"},
+    {"value": "Scrap", "color": "light-red"},
+    {"value": "Return to supplier", "color": "light-orange"},
+    {"value": "Hold", "color": "light-gray"},
 ]
 
 DEFAULT_QUICK_ACTION_TEMPLATES = [

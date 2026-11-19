@@ -221,6 +221,7 @@ class GuardedClient:
                 "row_id": item_id,
                 "old_state": old_state,
                 "old_state_before": to_writable(plan.get("old_state_value")),
+                "old_disposition_before": to_writable(plan.get("old_disposition_value")),
                 "repointed_edge_ids": plan.get("repointed_edge_ids", []),
             })
             if scope.dry_run:
@@ -432,8 +433,13 @@ def revert_entry(real_client: Any, entry: Dict[str, Any]) -> Dict[str, Any]:
                         if any((p.get("id") if isinstance(p, dict) else p) == new_id for p in parents):
                             real_client.delete_row(real_client.table_assembly, edge["id"])
                     real_client.delete_row(table, new_id)
+                restore = {}
                 if w.get("old_state_before") is not None:
-                    real_client.patch_row(table, old_id, {"State": w["old_state_before"]})
+                    restore["State"] = w["old_state_before"]
+                if "old_disposition_before" in w:
+                    restore["Disposition"] = w.get("old_disposition_before")
+                if restore:
+                    real_client.patch_row(table, old_id, restore)
                 reverted.append({"method": "add_revision", "old_row_id": old_id, "deleted_revision_row_id": new_id})
             elif kind == "upload":
                 skipped.append({**_diff(w), "reason": "uploaded user-files are left in storage; detaching them is covered by the item update"})
