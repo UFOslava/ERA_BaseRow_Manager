@@ -859,6 +859,9 @@ class BaserowClient:
         self.table_suppliers = os.getenv("BASEROW_TABLE_SUPPLIERS", "682")
         self.table_contacts = os.getenv("BASEROW_TABLE_CONTACTS", "684")
         self.table_approved_manufacturers = os.getenv("BASEROW_TABLE_APPROVED_MANUFACTURERS", "")
+        self.table_units = os.getenv("BASEROW_TABLE_UNITS", "")
+        self.table_unit_configuration = os.getenv("BASEROW_TABLE_UNIT_CONFIGURATION", "")
+        self.table_unit_events = os.getenv("BASEROW_TABLE_UNIT_EVENTS", "")
         self.table_uom = os.getenv("BASEROW_TABLE_UOM", "48540")
         self.scanner = ProblemScanner()
         self.rules_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "category_rules.json")
@@ -892,6 +895,9 @@ class BaserowClient:
         self.table_suppliers = os.getenv("BASEROW_TABLE_SUPPLIERS", "682")
         self.table_contacts = os.getenv("BASEROW_TABLE_CONTACTS", "684")
         self.table_approved_manufacturers = os.getenv("BASEROW_TABLE_APPROVED_MANUFACTURERS", "")
+        self.table_units = os.getenv("BASEROW_TABLE_UNITS", "")
+        self.table_unit_configuration = os.getenv("BASEROW_TABLE_UNIT_CONFIGURATION", "")
+        self.table_unit_events = os.getenv("BASEROW_TABLE_UNIT_EVENTS", "")
         self.table_uom = os.getenv("BASEROW_TABLE_UOM", "48540")
         self._assembly_quantity_decimals = None
 
@@ -2451,6 +2457,91 @@ class BaserowClient:
                 payload[key] = [v.get("id") if isinstance(v, dict) else v for v in value]
         url = f"{self.api_url}/api/database/rows/table/{self._approved_table()}/{row_id}/?user_field_names=true"
         response = self._request("PATCH", url, headers=self.headers, json=payload, timeout=10)
+        response.raise_for_status()
+        return response.json()
+
+    # ------------------------------------------------------------------ units
+
+    def _unit_table(self, attr):
+        table = getattr(self, attr, "")
+        if not table:
+            raise ValueError(
+                f"The {attr} table is not configured. Set the corresponding "
+                "BASEROW_TABLE_* variable or run the QI-001 schema migration."
+            )
+        return table
+
+    def get_units(self):
+        return self._get_all_rows(self._unit_table("table_units"))
+
+    def get_unit(self, unit_id):
+        url = f"{self.api_url}/api/database/rows/table/{self._unit_table('table_units')}/{unit_id}/?user_field_names=true"
+        response = self._request("GET", url, headers=self.headers, timeout=10)
+        response.raise_for_status()
+        return response.json()
+
+    def create_unit(self, data):
+        payload = {}
+        for key in ("Name", "Serial number", "Type", "Alias", "Assigned date", "Status", "Location / owner"):
+            if key in data:
+                payload[key] = data[key]
+        for key in ("Item", "Parent unit", "Replaces", "Replaced by"):
+            if key in data:
+                value = data[key] or []
+                payload[key] = [v.get("id") if isinstance(v, dict) else v for v in value]
+        url = f"{self.api_url}/api/database/rows/table/{self._unit_table('table_units')}/?user_field_names=true"
+        response = self._request("POST", url, headers=self.headers, json=payload, timeout=10)
+        response.raise_for_status()
+        return response.json()
+
+    def get_unit_configurations(self, unit_id=None):
+        rows = self._get_all_rows(self._unit_table("table_unit_configuration"))
+        if unit_id is None:
+            return rows
+        out = []
+        for row in rows:
+            for link in row.get("Unit") or []:
+                if (link.get("id") if isinstance(link, dict) else link) == unit_id:
+                    out.append(row)
+                    break
+        return out
+
+    def create_unit_configuration(self, data):
+        payload = {}
+        for key in ("Name", "Serial / manufacturer SN / lot", "Software version", "Deviation", "Valid from", "Valid to"):
+            if key in data:
+                payload[key] = data[key]
+        for key in ("Unit", "Item"):
+            if key in data:
+                value = data[key] or []
+                payload[key] = [v.get("id") if isinstance(v, dict) else v for v in value]
+        url = f"{self.api_url}/api/database/rows/table/{self._unit_table('table_unit_configuration')}/?user_field_names=true"
+        response = self._request("POST", url, headers=self.headers, json=payload, timeout=10)
+        response.raise_for_status()
+        return response.json()
+
+    def get_unit_events(self, unit_id=None):
+        rows = self._get_all_rows(self._unit_table("table_unit_events"))
+        if unit_id is None:
+            return rows
+        out = []
+        for row in rows:
+            for link in row.get("Unit") or []:
+                if (link.get("id") if isinstance(link, dict) else link) == unit_id:
+                    out.append(row)
+                    break
+        return out
+
+    def create_unit_event(self, data):
+        payload = {}
+        for key in ("Name", "Date", "Type", "Description", "Author", "Reference"):
+            if key in data:
+                payload[key] = data[key]
+        if "Unit" in data:
+            value = data["Unit"] or []
+            payload["Unit"] = [v.get("id") if isinstance(v, dict) else v for v in value]
+        url = f"{self.api_url}/api/database/rows/table/{self._unit_table('table_unit_events')}/?user_field_names=true"
+        response = self._request("POST", url, headers=self.headers, json=payload, timeout=10)
         response.raise_for_status()
         return response.json()
 
