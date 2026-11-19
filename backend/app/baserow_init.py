@@ -41,6 +41,12 @@ ERA_SCHEMA_DEFINITIONS = {
             {"name": "Released by", "type": "text", "aliases": ["Released By"]},
             {"name": "Released date", "type": "date", "aliases": ["Released Date", "Release date"]},
             {"name": "Software version", "type": "text", "aliases": ["Software Version", "SW version"]},
+            # QI-001 traceability flags
+            {"name": "Serialized", "type": "boolean"},
+            {"name": "Lot-controlled", "type": "boolean", "aliases": ["Lot controlled", "Lot Controlled"]},
+            {"name": "Critical component", "type": "boolean", "aliases": ["Critical Component"]},
+            {"name": "Critical component list item no.", "type": "text",
+             "aliases": ["Critical component list item no", "Critical component list item", "CCLI"]},
         ]
     },
     "Assembly": {
@@ -135,6 +141,22 @@ ERA_SCHEMA_DEFINITIONS = {
             {"name": "Imports From", "type": "link_row", "link_table": "Manufacturers", "aliases": ["Manufacturers"]},
             {"name": "Logo", "type": "file", "aliases": ["Image", "Icon"]},
             {"name": "URL", "type": "url", "aliases": ["Website", "Site", "Link"]}
+        ]
+    },
+    "Approved Manufacturers": {
+        "env_var": "BASEROW_TABLE_APPROVED_MANUFACTURERS",
+        "aliases": ["Approved Manufacturers", "Item Manufacturers", "Approved Parts"],
+        "default_id": "",
+        "primary_field": {"name": "Name", "type": "text"},
+        "fields": [
+            {"name": "Item", "type": "link_row", "link_table": "BOM"},
+            {"name": "Manufacturer", "type": "link_row", "link_table": "Manufacturers"},
+            {"name": "MPN", "type": "text", "aliases": ["Manufacturer PN", "Manufacturer Part Number"]},
+            {"name": "Suppliers", "type": "link_row", "link_table": "Suppliers"},
+            {"name": "Status", "type": "single_select",
+             "select_options": ["Approved", "Alternate", "Not approved"]},
+            {"name": "Evaluation reference", "type": "text"},
+            {"name": "Source URL", "type": "url"},
         ]
     },
     "Contacts": {

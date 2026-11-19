@@ -43,6 +43,8 @@ WRITE_METHODS: Dict[str, tuple] = {
     "create_contact": ("table_contacts", "create"),
     "update_contact": ("table_contacts", "update"),
     "delete_contact": ("table_contacts", "delete"),
+    "create_approved_manufacturer": ("table_approved_manufacturers", "create"),
+    "update_approved_manufacturer": ("table_approved_manufacturers", "update"),
     "add_revision": ("table_bom", "revision"),
     "upload_file": (None, "upload"),
     "upload_file_via_url": (None, "upload"),
