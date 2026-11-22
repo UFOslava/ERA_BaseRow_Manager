@@ -11,9 +11,11 @@
 - [ ] **AML policy.** Confirm status "To review" with an empty manufacturer for the 117 legacy MPN/source-only rows, and whether one approved MPN should be required behind a setting.
 - [ ] **Backup/restore (D-20).** Decide on a GitHub backup repository and schedule an actual restore test. Current backups are local zips; the `list_changes` audit log is not inside the zips and is never pruned.
 - [ ] **Tooling.** Opus quota is short. Default agy coding runs to Google mid-tier (`gemini-4-neon-medium` / `high`), not Pro.
+- [ ] **Decide how tightly Baserow itself is reachable.** Recommendation from the revision-dialog review: bind the Baserow container to 127.0.0.1 (SSH tunnel for schema/admin work) so the BOM table cannot be edited or duplicated behind the app back door. Changing /opt/stacks/era/compose.yaml is your call. Until then, raw-row edits are detected, not prevented.
 
 ## Agent 46 work queue
 
+- [ ] Build the revision assessment dialog (plan: ERA BOM - Revision assessment dialog - plan 2026-11-22.md). Order: MCP part + Revision Assessment record, then the UI modal, then images. Also fixes the broken + Add revision path: POST /api/bom/items/<id>/revision currently fails with old_disposition is required.
 - [ ] Update `backend/app/migrate_qi001.py` to the corrected mapping: Production Use -> Development (302), EOL -> Use up, Unknown kept + where-used review; Approved Manufacturers statuses per Claude's answer; rerun the dry run and refresh the report.
 - [ ] Add the `list_changes` audit log to the backup archive and verify the restore path.
 - [ ] Implement change 6 (Lots) once D-12 is confirmed.
