@@ -538,6 +538,24 @@ def _resolve_link_list(
     return ids, unresolved
 
 
+def _suppliers_via_manufacturer(client: Any, item: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """
+    An item's suppliers. Items have no supplier field: they link a manufacturer, and the
+    manufacturer's 'Suppliers' link lists who it is bought from (edit with update_manufacturer).
+    """
+    mfg_ids = set(_linked_ids(item.get("Manufacturer")))
+    out: List[Dict[str, Any]] = []
+    for m in _directory_rows(client, "get_manufacturers"):
+        if m.get("id") not in mfg_ids:
+            continue
+        for sup in m.get("Suppliers") or []:
+            sid = link_id(sup)
+            name = sup.get("value") if isinstance(sup, dict) else None
+            if sid is not None and all(o["id"] != sid for o in out):
+                out.append({"id": sid, "name": name, "manufacturer": m.get("Name")})
+    return out
+
+
 def _item_has_field(client: Any, item: Optional[Dict[str, Any]], field: str) -> bool:
     """
     Whether the items table has a field. Baserow returns every field on a row, so a row's
@@ -635,20 +653,6 @@ def _build_item_payload(client: Any, item: Optional[Dict[str, Any]], **fields: A
                 return {}, err
             payload[field] = uom_val
 
-    if fields.get("supplier") is not None:
-        if not _item_has_field(client, item, "Supplier"):
-            return {}, (
-                "The items table has no 'Supplier' field: items link to manufacturers, and "
-                "manufacturers link to suppliers (see update_manufacturer). Add a 'Supplier' "
-                "link_row field to the BOM table in Baserow to store a per-item supplier."
-            )
-        if fields["supplier"] == "":
-            payload["Supplier"] = []
-        else:
-            sup_ids = _resolve_supplier(client, fields["supplier"])
-            if not sup_ids:
-                return {}, f"Could not resolve supplier '{fields['supplier']}'. 'Supplier' is a link_row field requiring a valid supplier name or ID."
-            payload["Supplier"] = sup_ids
     if fields.get("nre_cost") is not None:
         if not _item_has_field(client, item, "NRE Cost"):
             return {}, "The items table has no 'NRE Cost' field. Add a number field named 'NRE Cost' to the BOM table in Baserow first."
@@ -677,7 +681,7 @@ _REVISION_FILE_COPY_KEYS = ("images", "datasheets")
 _ITEM_OVERRIDE_KEYS = (
     "description", "name", "lifecycle_state", "price_per_unit", "external_pn", "manufacturer",
     "blackbox", "notes", "source_url", "sourced_by", "lot_size", "purchase_uom",
-    "consumption_uom", "purchase_kit", "supplier", "nre_cost",
+    "consumption_uom", "purchase_kit", "nre_cost",
 )
 
 _WI_LINK_FIELDS = ("Child Item", "Action Receiving Item", "Tool")
@@ -1351,7 +1355,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                 "nre_cost": item.get("NRE Cost"),
                 "external_pn": item.get("External Part Number"),
                 "manufacturer": item.get("Manufacturer"),
-                "supplier": item.get("Supplier"),
+                "suppliers_via_manufacturer": _suppliers_via_manufacturer(client, item),
                 "source_url": item.get("Source URL"),
                 "notes": item.get("Notes"),
                 "child_components_count": len(children),
@@ -1390,7 +1394,6 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
         purchase_uom: Optional[str] = None,
         consumption_uom: Optional[str] = None,
         purchase_kit: Optional[bool] = None,
-        supplier: Optional[str] = None,
         nre_cost: Optional[float] = None,
         dry_run: bool = False
     ) -> str:
@@ -1416,7 +1419,6 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
             purchase_uom: Purchase unit of measure: name, symbol or ID (e.g. 'pcs', 'm'); "" clears.
             consumption_uom: Consumption unit of measure: name, symbol or ID; "" clears.
             purchase_kit: Whether the item is bought as a kit whose children arrive untracked.
-            supplier: Supplier name or ID. Works only if the items table has a 'Supplier' link field (today it does not: suppliers hang off manufacturers), otherwise an error explains this; "" clears.
             nre_cost: One-off NRE cost. Works only if the items table has an 'NRE Cost' field, otherwise an error explains this.
             dry_run: When true nothing is written; the response lists the writes with a before/after diff.
         """
@@ -1431,7 +1433,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                 manufacturer=manufacturer or None,
                 source_url=source_url, sourced_by=sourced_by, lot_size=lot_size,
                 purchase_uom=purchase_uom, consumption_uom=consumption_uom,
-                purchase_kit=purchase_kit, supplier=supplier, nre_cost=nre_cost,
+                purchase_kit=purchase_kit, nre_cost=nre_cost,
             )
             if err:
                 return json.dumps({"error": err})
@@ -1471,7 +1473,6 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
         purchase_uom: Optional[str] = None,
         consumption_uom: Optional[str] = None,
         purchase_kit: Optional[bool] = None,
-        supplier: Optional[str] = None,
         nre_cost: Optional[float] = None,
         dry_run: bool = False
     ) -> str:
@@ -1500,7 +1501,6 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
             purchase_uom: Purchase unit of measure: name, symbol or ID (e.g. 'pcs', 'm'); "" clears.
             consumption_uom: Consumption unit of measure: name, symbol or ID; "" clears.
             purchase_kit: Whether the item is bought as a kit whose children arrive untracked.
-            supplier: Supplier name or ID. Works only if the items table has a 'Supplier' link field (today it does not: suppliers hang off manufacturers), otherwise an error explains this; "" clears.
             nre_cost: One-off NRE cost. Works only if the items table has an 'NRE Cost' field, otherwise an error explains this.
             dry_run: When true nothing is written; the response lists the writes with a before/after diff.
         """
@@ -1517,7 +1517,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                 manufacturer=manufacturer, blackbox=blackbox, notes=notes,
                 source_url=source_url, sourced_by=sourced_by, lot_size=lot_size,
                 purchase_uom=purchase_uom, consumption_uom=consumption_uom,
-                purchase_kit=purchase_kit, supplier=supplier, nre_cost=nre_cost,
+                purchase_kit=purchase_kit, nre_cost=nre_cost,
             )
             if err:
                 return json.dumps({"error": err})

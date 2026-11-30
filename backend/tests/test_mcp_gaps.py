@@ -178,24 +178,35 @@ def test_sourced_by_falls_back_to_row_values_without_fields_permission(env):
     assert row(fake, TABLE_BOM, FAN_B)["Sourced By"]["id"] == 3002
 
 
-def test_supplier_and_nre_cost_explain_missing_fields(env):
+def test_nre_cost_explains_missing_field(env):
     fake, _, call = env
     before = fake.checksum()
-    sup = call("update_item", part_number_or_id=str(FAN_B), supplier="Mouser")
-    assert "no 'Supplier' field" in sup["error"]
     nre = call("update_item", part_number_or_id=str(FAN_B), nre_cost=250)
     assert "no 'NRE Cost' field" in nre["error"]
     assert fake.checksum() == before
 
 
-def test_supplier_and_nre_cost_write_when_fields_exist(env):
+def test_nre_cost_writes_when_field_exists(env):
     fake, _, call = env
-    row(fake, TABLE_BOM, FAN_B)["Supplier"] = []
     row(fake, TABLE_BOM, FAN_B)["NRE Cost"] = None
-    res = call("update_item", part_number_or_id=str(FAN_B), supplier="Mouser", nre_cost=250)
+    res = call("update_item", part_number_or_id=str(FAN_B), nre_cost=250)
     assert "error" not in res, res
-    assert row(fake, TABLE_BOM, FAN_B)["Supplier"] == [1]
     assert row(fake, TABLE_BOM, FAN_B)["NRE Cost"] == 250.0
+
+
+def test_supplier_is_not_an_item_argument_and_details_show_it_via_manufacturer(env):
+    fake, _, call = env
+    before = fake.checksum()
+    for tool, args in (("update_item", {"part_number_or_id": str(FAN_B)}),
+                       ("create_item", {"part_number": "40-00500", "description": "x"})):
+        res = call(tool, supplier="Mouser", **args)
+        assert "Unknown argument(s) ['supplier']" in res["error"]
+    assert "Unknown overrides ['supplier']" in call("create_item_revision", part_number_or_id=str(FAN_B),
+                                                   overrides={"supplier": "Mouser"})["error"]
+    assert fake.checksum() == before
+    details = call("get_item_details", part_number_or_id=str(FAN_B))
+    assert details["suppliers_via_manufacturer"] == [{"id": 1, "name": "Mouser", "manufacturer": "NMB"}]
+    assert "supplier" not in details
 
 
 def test_create_item_accepts_new_fields(env):
