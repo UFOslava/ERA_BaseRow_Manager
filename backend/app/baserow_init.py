@@ -43,7 +43,6 @@ ERA_SCHEMA_DEFINITIONS = {
             {"name": "Software version", "type": "text", "aliases": ["Software Version", "SW version"]},
             # QI-001 traceability flags
             {"name": "Serialized", "type": "boolean"},
-            {"name": "Lot-controlled", "type": "boolean", "aliases": ["Lot controlled", "Lot Controlled"]},
             {"name": "Critical component", "type": "boolean", "aliases": ["Critical Component"]},
             {"name": "Critical component list item no.", "type": "text",
              "aliases": ["Critical component list item no", "Critical component list item", "CCLI"]},
@@ -157,56 +156,6 @@ ERA_SCHEMA_DEFINITIONS = {
              "select_options": ["Approved", "Alternate", "Not approved"]},
             {"name": "Evaluation reference", "type": "text"},
             {"name": "Source URL", "type": "url"},
-        ]
-    },
-    "Units": {
-        "env_var": "BASEROW_TABLE_UNITS",
-        "aliases": ["Units", "Serial Units", "Instruments"],
-        "default_id": "",
-        "primary_field": {"name": "Name", "type": "text"},
-        "fields": [
-            {"name": "Serial number", "type": "text"},
-            {"name": "Type", "type": "single_select", "select_options": ["X", "P", "C", "D", "S", "R"]},
-            {"name": "Alias", "type": "text"},
-            {"name": "Item", "type": "link_row", "link_table": "BOM"},
-            {"name": "Assigned date", "type": "date"},
-            {"name": "Status", "type": "single_select",
-             "select_options": ["In build", "In test", "At test lab", "Delivered", "Returned", "Retired"]},
-            {"name": "Location / owner", "type": "text"},
-            {"name": "Parent unit", "type": "link_row", "link_table": "Units"},
-            {"name": "Replaces", "type": "link_row", "link_table": "Units"},
-            {"name": "Replaced by", "type": "link_row", "link_table": "Units"},
-        ]
-    },
-    "Unit Configuration": {
-        "env_var": "BASEROW_TABLE_UNIT_CONFIGURATION",
-        "aliases": ["Unit Configuration", "Unit Configurations", "Unit as built"],
-        "default_id": "",
-        "primary_field": {"name": "Name", "type": "text"},
-        "fields": [
-            {"name": "Unit", "type": "link_row", "link_table": "Units"},
-            {"name": "Item", "type": "link_row", "link_table": "BOM"},
-            {"name": "Serial / manufacturer SN / lot", "type": "text"},
-            {"name": "Software version", "type": "text"},
-            {"name": "Deviation", "type": "text"},
-            {"name": "Valid from", "type": "date"},
-            {"name": "Valid to", "type": "date"},
-        ]
-    },
-    "Unit Events": {
-        "env_var": "BASEROW_TABLE_UNIT_EVENTS",
-        "aliases": ["Unit Events", "Unit History"],
-        "default_id": "",
-        "primary_field": {"name": "Name", "type": "text"},
-        "fields": [
-            {"name": "Unit", "type": "link_row", "link_table": "Units"},
-            {"name": "Date", "type": "date"},
-            {"name": "Type", "type": "single_select",
-             "select_options": ["build", "test", "rework", "repair", "software update",
-                                "refurbishment", "shipment", "return", "cut-in"]},
-            {"name": "Description", "type": "long_text"},
-            {"name": "Author", "type": "text"},
-            {"name": "Reference", "type": "text"},
         ]
     },
     "Contacts": {

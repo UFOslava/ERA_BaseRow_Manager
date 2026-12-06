@@ -6,7 +6,7 @@
 
 - [ ] **QI-001 — review the corrected dry run.** Open `C:\Users\SlavaThereshin\Cure Medical Ltd\ERA BOM - Agent Exchange\ERA BOM - QI-001 Status and Dialogue.md` (full JSON report: `/home/ufoslava/agy-briefs/qi001-migration-report.json`). Confirm the Annex C.1 mapping: Production Use -> Development, Engineerig Use -> Development, EOL -> Use up, Unknown stays Unknown with where-used review. Approve the revised report before applying.
 - [ ] **QI-001 — approve the live apply.** After the revised dry run: `cd /home/ufoslava/era-qi-work/backend && python3 -m app.migrate_qi001 --apply --confirm-apply`. It creates a safety backup first.
-- [ ] **QI-001 — update the deployment env.** Add the new Baserow table IDs (Approved Manufacturers, Units, Unit Configuration, Unit Events) to `/opt/stacks/era/.env`, then rebuild/redeploy `era-backend`.
+- [ ] **QI-001 — update the deployment env.** Add the new Baserow table IDs (Approved Manufacturers) to `/opt/stacks/era/.env`, then rebuild/redeploy `era-backend`.
 - [ ] **D-12 (Lots) — confirm the rules.** Change 6 (Lots) is held until D-12 is confirmed: lot code format, required fields, and relation to units/inventory.
 - [ ] **AML policy.** Confirm status "To review" with an empty manufacturer for the 117 legacy MPN/source-only rows, and whether one approved MPN should be required behind a setting.
 - [ ] **Backup/restore (D-20).** Decide on a GitHub backup repository and schedule an actual restore test. Current backups are local zips; the `list_changes` audit log is not inside the zips and is never pruned.

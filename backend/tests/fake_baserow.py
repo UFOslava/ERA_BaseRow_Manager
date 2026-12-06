@@ -25,9 +25,6 @@ TABLE_CONTACTS = "684"
 TABLE_UOM = "48540"
 TABLE_STATES = "48537"
 TABLE_APPROVED_MANUFACTURERS = "48541"
-TABLE_UNITS = "48542"
-TABLE_UNIT_CONFIGURATION = "48543"
-TABLE_UNIT_EVENTS = "48544"
 
 TABLE_ENV = {
     "BASEROW_TABLE_BOM": TABLE_BOM,
@@ -41,9 +38,6 @@ TABLE_ENV = {
     "BASEROW_TABLE_CONTACTS": TABLE_CONTACTS,
     "BASEROW_TABLE_UOM": TABLE_UOM,
     "BASEROW_TABLE_APPROVED_MANUFACTURERS": TABLE_APPROVED_MANUFACTURERS,
-    "BASEROW_TABLE_UNITS": TABLE_UNITS,
-    "BASEROW_TABLE_UNIT_CONFIGURATION": TABLE_UNIT_CONFIGURATION,
-    "BASEROW_TABLE_UNIT_EVENTS": TABLE_UNIT_EVENTS,
 }
 
 STATES = {"Production Use": 1, "Engineerig Use": 2, "Unknown": 3,
@@ -69,10 +63,6 @@ LINK_FIELDS = {
     TABLE_CONTACTS: {"Suppliers": TABLE_SUPPLIERS},
     TABLE_APPROVED_MANUFACTURERS: {"Item": TABLE_BOM, "Manufacturer": TABLE_MANUFACTURERS,
                                    "Suppliers": TABLE_SUPPLIERS},
-    TABLE_UNITS: {"Item": TABLE_BOM, "Parent unit": TABLE_UNITS,
-                  "Replaces": TABLE_UNITS, "Replaced by": TABLE_UNITS},
-    TABLE_UNIT_CONFIGURATION: {"Unit": TABLE_UNITS, "Item": TABLE_BOM},
-    TABLE_UNIT_EVENTS: {"Unit": TABLE_UNITS},
 }
 FILE_FIELDS = {
     TABLE_BOM: ("Image", "Datasheet"),
@@ -87,12 +77,6 @@ SELECT_FIELDS = {
         {"id": 4102, "value": "Alternate"},
         {"id": 4103, "value": "Not approved"},
     ]},
-    TABLE_UNITS: {"Type": [{"id": i, "value": v} for i, v in enumerate("XPCDSR", start=4201)],
-                  "Status": [{"id": 4300 + i, "value": v} for i, v in enumerate(
-                      ("In build", "In test", "At test lab", "Delivered", "Returned", "Retired"))]},
-    TABLE_UNIT_EVENTS: {"Type": [{"id": 4400 + i, "value": v} for i, v in enumerate(
-        ("build", "test", "rework", "repair", "software update",
-         "refurbishment", "shipment", "return", "cut-in"))]},
 }
 
 
@@ -123,8 +107,7 @@ class FakeBaserow:
     def __init__(self):
         self.tables = {t: {} for t in (TABLE_BOM, TABLE_ASSEMBLY, TABLE_INSTRUCTIONS,
                                        TABLE_MANUFACTURERS, TABLE_SUPPLIERS, TABLE_CONTACTS,
-                                       TABLE_APPROVED_MANUFACTURERS, TABLE_UNITS,
-                                       TABLE_UNIT_CONFIGURATION, TABLE_UNIT_EVENTS)}
+                                       TABLE_APPROVED_MANUFACTURERS)}
         symbols = {3: "pcs", 4: "mm", 5: "cm", 6: "m"}
         self.tables[TABLE_UOM] = {i: {"id": i, "Name": n, "Symbol": symbols[i]} for i, n in UOMS.items()}
         self.tables[TABLE_STATES] = {i: {"id": i, "Name": n} for n, i in STATES.items()}
