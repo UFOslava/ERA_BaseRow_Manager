@@ -202,7 +202,7 @@ def test_supplier_is_not_an_item_argument_and_details_show_it_via_manufacturer(e
                        ("create_item", {"part_number": "40-00500", "description": "x"})):
         res = call(tool, supplier="Mouser", **args)
         assert "Unknown argument(s) ['supplier']" in res["error"]
-    assert "Unknown overrides ['supplier']" in call("create_item_revision", part_number_or_id=str(FAN_B),
+    assert "Unknown overrides ['supplier']" in call("create_item_revision", part_number_or_id=str(FAN_B), old_disposition="Use up",
                                                    overrides={"supplier": "Mouser"})["error"]
     assert fake.checksum() == before
     details = call("get_item_details", part_number_or_id=str(FAN_B))
