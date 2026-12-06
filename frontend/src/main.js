@@ -1,3 +1,4 @@
+import { escapeHtml } from './escape.js';
 import { fetchBomTree, fetchTopLevelItems, fetchItem, updateItem, fetchScanStatus, getHealth, fetchRules, fetchManufacturers, uploadDatasheet, fetchFlatItems, searchItems, createAssembly, updateAssembly, deleteAssembly, createItem, duplicateItem, recategorizeItem, addItemRevision, fetchInstructionSets, fetchInstructionSetDetails, createInstructionStep, updateInstructionStep, deleteInstructionStep, reorderInstructionSteps, deleteInstructionSet, fetchQuickActionTemplates, fetchStates, fetchWiTemplates, fetchUoMs, exportWiDocument, checkGlobalAuthStatus } from './api.js';
 
 let rawTree = [];
@@ -2690,11 +2691,13 @@ function renderFlatBomRow(item) {
 
 function highlightText(text, query) {
   if (!text) return '';
-  if (!query) return text;
-  
-  const escapedQuery = query.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+  const safeText = escapeHtml(text);
+  if (!query) return safeText;
+
+  const safeQuery = escapeHtml(query);
+  const escapedQuery = safeQuery.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
   const regex = new RegExp(`(${escapedQuery})`, 'gi');
-  return text.replace(regex, '<mark>$1</mark>');
+  return safeText.replace(regex, '<mark>$1</mark>');
 }
 
 function showToast(message, type = 'success', progress = null) {
@@ -2721,7 +2724,7 @@ function showToast(message, type = 'success', progress = null) {
   
   toast.innerHTML = `
     <span class="toast-icon">${iconHtml}</span>
-    <span class="toast-text">${message}</span>
+    <span class="toast-text">${escapeHtml(message)}</span>
     ${progressBarHtml}
   `;
   toastContainer.appendChild(toast);
@@ -3360,7 +3363,7 @@ function renderGallery() {
       const imgCard = document.createElement('div');
       imgCard.className = 'gallery-image-card';
       imgCard.style.cursor = 'pointer';
-      imgCard.innerHTML = `<img src="${img.url}" alt="Item image" />`;
+      imgCard.innerHTML = `<img src="${escapeHtml(img.url)}" alt="Item image" />`;
       
       imgCard.addEventListener('click', () => {
         openGalleryOverlay(index);
@@ -3375,7 +3378,7 @@ function renderGallery() {
         showConfirmModal(
           'Remove Photo',
           'Are you sure you want to remove this photo?',
-          `<img src="${img.url}" alt="Preview" />`,
+          `<img src="${escapeHtml(img.url)}" alt="Preview" />`,
           () => {
             currentImages.splice(index, 1);
             renderGallery();
@@ -4638,11 +4641,11 @@ function renderAssemblyParentList() {
       else if (typeof stateObj === 'object') displayState = stateObj.value || '';
       else displayState = String(stateObj);
     }
-    const eolTag = isEol && displayState ? `<span class="badge badge-eol-warning">${displayState}</span>` : '';
+    const eolTag = isEol && displayState ? `<span class="badge badge-eol-warning">${escapeHtml(displayState)}</span>` : '';
 
     row.innerHTML = `
-      <div class="row-pn" style="${pnStyle}">${item["Part Number"]}${eolTag}</div>
-      <div class="row-desc" style="${descStyle}">${item["Item description"] || 'No description'}</div>
+      <div class="row-pn" style="${pnStyle}">${escapeHtml(item["Part Number"])}${eolTag}</div>
+      <div class="row-desc" style="${descStyle}">${escapeHtml(item["Item description"] || 'No description')}</div>
     `;
     row.addEventListener('click', () => {
       assemblySelectedParentId = item.id;
@@ -4715,11 +4718,11 @@ function renderAssemblyChildList() {
       else if (typeof stateObj === 'object') displayState = stateObj.value || '';
       else displayState = String(stateObj);
     }
-    const eolTag = isEol && displayState ? `<span class="badge badge-eol-warning">${displayState}</span>` : '';
+    const eolTag = isEol && displayState ? `<span class="badge badge-eol-warning">${escapeHtml(displayState)}</span>` : '';
 
     row.innerHTML = `
-      <div class="row-pn" style="${pnStyle}">${item["Part Number"]}${eolTag}</div>
-      <div class="row-desc" style="${descStyle}">${item["Item description"] || 'No description'}</div>
+      <div class="row-pn" style="${pnStyle}">${escapeHtml(item["Part Number"])}${eolTag}</div>
+      <div class="row-desc" style="${descStyle}">${escapeHtml(item["Item description"] || 'No description')}</div>
     `;
     row.addEventListener('click', () => {
       assemblySelectedChildId = item.id;
@@ -5009,7 +5012,7 @@ async function loadInstructionSetsForItem(parentId) {
       instructionSetsList.appendChild(setRow);
     });
   } catch (err) {
-    instructionSetsList.innerHTML = `<div style="color: var(--color-danger); font-size: 0.85rem;">Failed to load sets: ${err.message}</div>`;
+    instructionSetsList.innerHTML = `<div style="color: var(--color-danger); font-size: 0.85rem;">Failed to load sets: ${escapeHtml(err.message)}</div>`;
   }
 }
 
@@ -5132,7 +5135,7 @@ async function renderInstructionSetDetailsView() {
             let optionsHtml = `<option value="${currentInstructionParentId}">Direct (Main Assembly)</option>`;
             if (allSubAssemblies && allSubAssemblies.length > 0) {
               allSubAssemblies.forEach(sa => {
-                optionsHtml += `<option value="${sa.id}">${sa.part_number}</option>`;
+                optionsHtml += `<option value="${escapeHtml(sa.id)}">${escapeHtml(sa.part_number)}</option>`;
               });
             }
             quickAction = `
@@ -5165,13 +5168,13 @@ async function renderInstructionSetDetailsView() {
 
           row.innerHTML = `
             <div class="comparison-main-row" style="display: grid; grid-template-columns: 2fr 1fr 1fr 1.5fr 1.5fr; align-items: center; width: 100%;">
-              <div style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"><strong style="color: var(--color-gold-bright);">${c.part_number}</strong></div>
-              <div>${c.amount_label}</div>
-              <div>${c.amount_label_instructed}</div>
-              <div><span class="badge ${badgeClass}">${c.discrepancy}</span></div>
+              <div style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"><strong style="color: var(--color-gold-bright);">${escapeHtml(c.part_number)}</strong></div>
+              <div>${escapeHtml(c.amount_label)}</div>
+              <div>${escapeHtml(c.amount_label_instructed)}</div>
+              <div><span class="badge ${badgeClass}">${escapeHtml(c.discrepancy)}</span></div>
               <div style="text-align: right;">${quickAction}</div>
             </div>
-            ${c.description ? `<div class="comparison-desc-row" style="font-size: 0.8rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%;" title="${c.description}">${c.description}</div>` : ''}
+            ${c.description ? `<div class="comparison-desc-row" style="font-size: 0.8rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%;" title="${escapeHtml(c.description)}">${escapeHtml(c.description)}</div>` : ''}
           `;
 
           const btnLink = row.querySelector('.btn-quick-link');
@@ -5271,8 +5274,8 @@ async function renderInstructionSetDetailsView() {
             <div style="display: flex; align-items: center; gap: 0.5rem; min-width: 0;">
               <i class="fa-solid fa-layer-group" style="color: var(--color-gold-bright);"></i>
               <span style="font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary);">Sub-assembly:</span>
-              <strong style="color: var(--color-gold-bright);">${group.parent_pn}</strong>
-              <span style="font-size: 0.8rem; color: var(--text-secondary); text-overflow: ellipsis; overflow: hidden; white-space: nowrap;">${group.parent_description || ''}</span>
+              <strong style="color: var(--color-gold-bright);">${escapeHtml(group.parent_pn)}</strong>
+              <span style="font-size: 0.8rem; color: var(--text-secondary); text-overflow: ellipsis; overflow: hidden; white-space: nowrap;">${escapeHtml(group.parent_description || '')}</span>
               <span class="badge" style="font-size: 0.75rem; background: rgba(197, 160, 89, 0.15); color: var(--color-gold);">${group.items.length} derived item${group.items.length === 1 ? '' : 's'}</span>
             </div>
             <div style="display: flex; align-items: center; gap: 0.5rem;">
@@ -5290,7 +5293,7 @@ async function renderInstructionSetDetailsView() {
               showConfirmModal(
                 "Toggle Blackbox Flag",
                 `Are you sure you want to ${actionText} on "${group.parent_pn}"? This will ${newBlackboxState ? 'collapse its sub-components into a single requirement' : 'expand its sub-components'} in this comparison.`,
-                `<div style="font-size: 0.9rem; color: var(--text-secondary);"><strong>${group.parent_pn}</strong><br>${group.parent_description || ''}</div>`,
+                `<div style="font-size: 0.9rem; color: var(--text-secondary);"><strong>${escapeHtml(group.parent_pn)}</strong><br>${escapeHtml(group.parent_description || '')}</div>`,
                 async () => {
                   try {
                     showToast(`Updating Blackbox flag for ${group.parent_pn}...`);
@@ -5399,7 +5402,7 @@ async function renderInstructionSetDetailsView() {
           if (step.photo && step.photo.length > 0) {
             photoHtml = '<div style="margin-top: 0.5rem; display: flex; flex-wrap: wrap; gap: 0.5rem;">';
             step.photo.forEach(p => {
-              photoHtml += `<img src="${p.url}" style="max-height: 120px; border-radius: 4px; border: 1px solid var(--card-border);" alt="Step Photo"/>`;
+              photoHtml += `<img src="${escapeHtml(p.url)}" style="max-height: 120px; border-radius: 4px; border: 1px solid var(--card-border);" alt="Step Photo"/>`;
             });
             photoHtml += '</div>';
           }
@@ -5410,10 +5413,10 @@ async function renderInstructionSetDetailsView() {
                 <span class="step-drag-handle" title="Step ${idx + 1}"><i class="fa-solid fa-grip-vertical"></i></span>
                 <span style="font-weight: 700; font-size: 1.1rem; color: var(--color-gold-bright);">Step ${idx + 1}</span>
                 <div class="step-card-badges">
-                  <span class="badge" style="background: rgba(197,160,89,0.15); border: 1px solid var(--color-gold); color: var(--color-gold);">${step.action || 'Action'}</span>
-                  <span class="badge" style="background: rgba(255,255,255,0.05); color: var(--text-primary);"><i class="fa-solid fa-cube"></i> ${childPn}</span>
-                  ${step.receiving_item ? `<span class="badge" style="background: rgba(255,255,255,0.05); color: var(--text-secondary);"><i class="fa-solid fa-arrow-right"></i> onto ${recPn}</span>` : ''}
-                  ${toolPn ? `<span class="badge" style="background: rgba(255,255,255,0.05); color: var(--text-secondary);"><i class="fa-solid fa-wrench"></i> ${toolPn}</span>` : ''}
+                  <span class="badge" style="background: rgba(197,160,89,0.15); border: 1px solid var(--color-gold); color: var(--color-gold);">${escapeHtml(step.action || 'Action')}</span>
+                  <span class="badge" style="background: rgba(255,255,255,0.05); color: var(--text-primary);"><i class="fa-solid fa-cube"></i> ${escapeHtml(childPn)}</span>
+                  ${step.receiving_item ? `<span class="badge" style="background: rgba(255,255,255,0.05); color: var(--text-secondary);"><i class="fa-solid fa-arrow-right"></i> onto ${escapeHtml(recPn)}</span>` : ''}
+                  ${toolPn ? `<span class="badge" style="background: rgba(255,255,255,0.05); color: var(--text-secondary);"><i class="fa-solid fa-wrench"></i> ${escapeHtml(toolPn)}</span>` : ''}
                   ${tollBadgeHtml}
                 </div>
               </div>
@@ -5426,7 +5429,7 @@ async function renderInstructionSetDetailsView() {
               </div>
             </div>
             <div style="font-size: 0.95rem; color: var(--text-primary); line-height: 1.5; background: rgba(0,0,0,0.3); padding: 0.75rem; border-radius: 4px; border-left: 3px solid var(--color-gold-bright); white-space: pre-wrap; word-break: break-word;">
-              ${evalText}
+              ${escapeHtml(evalText)}
             </div>
             ${photoHtml}
           `;
@@ -6031,7 +6034,7 @@ function renderStepPhotoPreview() {
         showConfirmModal(
           'Remove Photo',
           'Are you sure you want to remove this photo?',
-          `<img src="${img.url}" style="max-height: 200px; border-radius: 4px;" alt="Preview" />`,
+          `<img src="${escapeHtml(img.url)}" style="max-height: 200px; border-radius: 4px;" alt="Preview" />`,
           () => {
             stepPhotoUpload.splice(idx, 1);
             renderStepPhotoPreview();
@@ -6180,16 +6183,16 @@ async function openItemPicker(targetSelectId) {
         if (child.required_length > 0 || (child.uom_symbol && child.uom_symbol.toLowerCase() !== 'pcs')) {
           const uom = child.uom_symbol || 'mm';
           const len = child.required_length || 0;
-          lengthPill = `<span class="picker-card-length-pill" style="position: absolute; bottom: 4px; right: 4px; background: rgba(0,0,0,0.65); color: #fff; font-size: 0.65rem; padding: 1px 5px; border-radius: 999px; pointer-events: none;">${len}${uom}</span>`;
+          lengthPill = `<span class="picker-card-length-pill" style="position: absolute; bottom: 4px; right: 4px; background: rgba(0,0,0,0.65); color: #fff; font-size: 0.65rem; padding: 1px 5px; border-radius: 999px; pointer-events: none;">${escapeHtml(len)}${escapeHtml(uom)}</span>`;
         }
 
         card.innerHTML = `
           <div style="position: relative; width: 100%;">
-            ${imgUrl ? `<img src="${imgUrl}" alt="${fullPn}" style="display: block; width: 100%;" />` : `<div style="width: 100%; height: 60px; background: rgba(255,255,255,0.05); display: flex; align-items: center; justify-content: center; border-radius: 4px; color: var(--text-secondary); font-size: 1.25rem;"><i class="fa-solid fa-cube"></i></div>`}
+            ${imgUrl ? `<img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(fullPn)}" style="display: block; width: 100%;" />` : `<div style="width: 100%; height: 60px; background: rgba(255,255,255,0.05); display: flex; align-items: center; justify-content: center; border-radius: 4px; color: var(--text-secondary); font-size: 1.25rem;"><i class="fa-solid fa-cube"></i></div>`}
             ${lengthPill}
           </div>
-          <div class="card-pn" title="${fullPn}">${fullPn}</div>
-          <div class="card-desc" title="${desc}">${desc}</div>
+          <div class="card-pn" title="${escapeHtml(fullPn)}">${escapeHtml(fullPn)}</div>
+          <div class="card-desc" title="${escapeHtml(desc)}">${escapeHtml(desc)}</div>
         `;
 
         card.addEventListener('click', () => {
@@ -6219,7 +6222,7 @@ async function openItemPicker(targetSelectId) {
 
 function _renderPickerPrompt(message) {
   if (!pickerItemsList) return;
-  pickerItemsList.innerHTML = `<div style="color: var(--text-secondary); text-align: center; padding: 0.75rem; font-style: italic; font-size: 0.85rem;">${message}</div>`;
+  pickerItemsList.innerHTML = `<div style="color: var(--text-secondary); text-align: center; padding: 0.75rem; font-style: italic; font-size: 0.85rem;">${escapeHtml(message)}</div>`;
 }
 
 async function _doPickerSearch(query) {
@@ -6229,7 +6232,7 @@ async function _doPickerSearch(query) {
     _pickerLastSearchResults = items;
     _renderPickerItems(items, query);
   } catch (err) {
-    pickerItemsList.innerHTML = `<div style="color: var(--color-danger); text-align: center; padding: 0.5rem; font-size: 0.85rem;">Search failed: ${err.message}</div>`;
+    pickerItemsList.innerHTML = `<div style="color: var(--color-danger); text-align: center; padding: 0.5rem; font-size: 0.85rem;">Search failed: ${escapeHtml(err.message)}</div>`;
   }
 }
 
@@ -6751,7 +6754,7 @@ async function openWiExportModal(parentId, setIndex) {
       select.innerHTML = '<option value="">No valid templates found</option>';
       document.getElementById('btn-wi-export-confirm').disabled = true;
     } else {
-      select.innerHTML = validTemplates.map(t => `<option value="${t.id}">${t.Name}</option>`).join('');
+      select.innerHTML = validTemplates.map(t => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.Name)}</option>`).join('');
       document.getElementById('btn-wi-export-confirm').disabled = false;
     }
   } catch (err) {
