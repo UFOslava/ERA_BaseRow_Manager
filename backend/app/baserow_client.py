@@ -1051,6 +1051,10 @@ class BaserowClient:
 
     def _request(self, method, url, retries=4, backoff_factor=0.3, **kwargs):
         """Sends an HTTP request with automatic retries on 502, 503, 504, 429, and connection errors."""
+        if method.upper() != "GET":
+            # Lets the audit log list writes made outside a guarded write method.
+            from app.mcp_write_guard import record_raw_write
+            record_raw_write(method, url, kwargs.get("json"))
         cache = _row_cache.get()
         if cache is None or method.upper() == "GET":
             return self._send(method, url, retries, backoff_factor, **kwargs)
@@ -4073,26 +4077,26 @@ class BaserowClient:
     # WI Templates API
     def get_wi_templates(self):
         url = f"{self.api_url}/api/database/rows/table/{self.table_wi_templates}/?user_field_names=true"
-        response = requests.get(url, headers=self.headers, timeout=15)
+        response = self._request("GET", url, headers=self.headers, timeout=15)
         if response.status_code == 200:
             return response.json().get("results", [])
         return []
 
     def create_wi_template(self, data):
         url = f"{self.api_url}/api/database/rows/table/{self.table_wi_templates}/?user_field_names=true"
-        response = requests.post(url, headers=self.headers, json=data, timeout=15)
+        response = self._request("POST", url, headers=self.headers, json=data, timeout=15)
         response.raise_for_status()
         return response.json()
 
     def update_wi_template(self, row_id, data):
         url = f"{self.api_url}/api/database/rows/table/{self.table_wi_templates}/{row_id}/?user_field_names=true"
-        response = requests.patch(url, headers=self.headers, json=data, timeout=15)
+        response = self._request("PATCH", url, headers=self.headers, json=data, timeout=15)
         response.raise_for_status()
         return response.json()
 
     def delete_wi_template(self, row_id):
         url = f"{self.api_url}/api/database/rows/table/{self.table_wi_templates}/{row_id}/"
-        response = requests.delete(url, headers=self.headers, timeout=15)
+        response = self._request("DELETE", url, headers=self.headers, timeout=15)
         response.raise_for_status()
         return True
 

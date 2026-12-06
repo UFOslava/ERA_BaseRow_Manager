@@ -59,6 +59,14 @@ _ASSEMBLY_KWARG_FIELDS = {
 }
 
 _current_scope: contextvars.ContextVar = contextvars.ContextVar("era_mcp_write_scope", default=None)
+# True while a guarded write method runs, so the raw Baserow requests it makes are not logged twice.
+_in_guarded_call: contextvars.ContextVar = contextvars.ContextVar("era_in_guarded_call", default=False)
+
+# Placeholder until the tool has user logins; every entry already carries the field.
+UNKNOWN_USER = "unknown"
+
+# Request fields whose values are never written to the audit log.
+_SECRET_KEY_PARTS = ("token", "password", "secret", "api_key", "apikey", "authorization")
 
 
 def audit_log_path() -> Optional[str]:
@@ -236,7 +244,11 @@ class GuardedClient:
                     "_dry_run": True,
                 }
 
-        result = func(*args, **kwargs)
+        flag = _in_guarded_call.set(True)
+        try:
+            result = func(*args, **kwargs)
+        finally:
+            _in_guarded_call.reset(flag)
         if kind in ("create", "revision") and isinstance(result, dict):
             record["new_row_id"] = result.get("id")
         if kind == "upload" and isinstance(result, dict):
@@ -369,6 +381,8 @@ def write_tool(tool_name: str):
                 "change_id": scope.change_id,
                 "timestamp": _now(),
                 "tool": tool_name,
+                "via": "mcp",
+                "user": UNKNOWN_USER,
                 "args": scope.args,
                 "writes": scope.writes,
             }
@@ -388,6 +402,8 @@ def summarize_entry(entry: Dict[str, Any]) -> Dict[str, Any]:
         "change_id": entry.get("change_id"),
         "timestamp": entry.get("timestamp"),
         "tool": entry.get("tool"),
+        "via": entry.get("via", "mcp"),
+        "user": entry.get("user", UNKNOWN_USER),
         "args": entry.get("args"),
         "reverted_by": entry.get("reverted_by"),
         "writes": [_diff(w) for w in entry.get("writes", [])],
@@ -454,3 +470,72 @@ def mark_reverted(change_id: str, revert_change_id: str, result: Dict[str, Any])
         "result": result,
         "writes": [],
     })
+
+
+# ------------------------------------------------------------------ web UI writes
+
+def redact(value: Any) -> Any:
+    """Copy of a request payload with secret values replaced and long strings shortened."""
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            if any(part in str(k).lower() for part in _SECRET_KEY_PARTS):
+                out[k] = "<redacted>" if v not in (None, "") else v
+            else:
+                out[k] = redact(v)
+        return out
+    if isinstance(value, list):
+        return [redact(v) for v in value]
+    return _loggable(value)
+
+
+def record_raw_write(http_method: str, url: str, payload: Any = None) -> None:
+    """
+    Record a Baserow write request made outside a guarded write method (for example inside a
+    composite client method such as duplicate_item), so that no write of a logged request is
+    missing from the audit log. Such writes are listed but cannot be reverted automatically.
+    """
+    scope: Optional[WriteScope] = _current_scope.get()
+    if scope is None or scope.dry_run or _in_guarded_call.get():
+        return
+    path = url.split("://", 1)[-1]
+    path = "/" + path.split("/", 1)[1] if "/" in path else path
+    scope.writes.append({
+        "method": "http",
+        "kind": "raw",
+        "http_method": str(http_method).upper(),
+        "path": path,
+        "after": redact(payload) if payload is not None else None,
+    })
+
+
+def start_ui_scope(action: str, args: Dict[str, Any]):
+    """Open the write scope of one web UI request. Returns the token for finish_ui_scope."""
+    scope = WriteScope(f"ui:{action}", redact(args), dry_run=False)
+    return _current_scope.set(scope)
+
+
+def finish_ui_scope(token, http_status: int, user: str = UNKNOWN_USER) -> Optional[str]:
+    """
+    Close a web UI write scope and append its audit entry. Every successful request is logged,
+    including ones that change settings rather than Baserow rows; a failed request is logged
+    only if it wrote something before failing. Returns the change_id, or None if nothing was logged.
+    """
+    scope: Optional[WriteScope] = _current_scope.get()
+    try:
+        _current_scope.reset(token)
+    except ValueError:
+        _current_scope.set(None)
+    if scope is None or (http_status >= 400 and not scope.writes):
+        return None
+    entry = {
+        "change_id": scope.change_id,
+        "timestamp": _now(),
+        "tool": scope.tool,
+        "via": "ui",
+        "user": user or UNKNOWN_USER,
+        "http_status": http_status,
+        "args": scope.args,
+        "writes": scope.writes,
+    }
+    return scope.change_id if _append_audit(entry) else None
