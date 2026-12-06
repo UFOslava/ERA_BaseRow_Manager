@@ -460,13 +460,13 @@ def test_save_auth_configuration_with_hostname_and_ip():
              patch("app.baserow_init.test_baserow_connection", return_value={"success": False, "message": "Cannot connect"}), \
              patch("app.baserow_init.discover_baserow_schema", return_value={"is_complete": False, "database_id": None, "tables": {}}):
             
-            res = save_auth_configuration({"host": "era-server-1", "port": "7070"})
+            res = save_auth_configuration({"host": "era-server-1", "port": "7070", "token": "new-token"})
             assert res["success"] is True
             with open(env_file, "r", encoding="utf-8") as f:
                 content = f.read()
                 assert "BASEROW_API_URL=http://era-server-1:7070" in content
 
-            res_ip = save_auth_configuration({"host": "100.69.33.105", "port": ""})
+            res_ip = save_auth_configuration({"host": "100.69.33.105", "port": "", "token": "new-token"})
             assert res_ip["success"] is True
             with open(env_file, "r", encoding="utf-8") as f:
                 content = f.read()

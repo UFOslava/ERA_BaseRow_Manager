@@ -10,6 +10,7 @@ from app.baserow_init import (
     discover_baserow_schema,
     save_auth_configuration,
     combine_url_and_port,
+    resolve_baserow_secrets,
     parse_url_and_port
 )
 from app.logger import setup_logging, get_log_level, set_log_level, get_active_log_info
@@ -930,19 +931,16 @@ def create_app(db_path=None):
             data = request.json or {}
             host = data.get("host", "http://localhost")
             port = data.get("port", "")
-            token_in = (data.get("token") or "").strip()
-            token = os.getenv("BASEROW_TOKEN", "") if (not token_in or "•" in token_in) else token_in
-
-            email_in = data.get("admin_email")
-            admin_email = os.getenv("BASEROW_ADMIN_EMAIL", "") if (email_in is None or "•" in str(email_in)) else str(email_in).strip()
-
-            pw_in = data.get("admin_password")
-            admin_password = os.getenv("BASEROW_ADMIN_PASSWORD", "") if (pw_in is None or "•" in str(pw_in) or pw_in == "") else str(pw_in)
-
             database_id = data.get("database_id")
             table_overrides = data.get("table_ids") or {}
 
             api_url = combine_url_and_port(host, port)
+            # Stored secrets go only to the configured Baserow host, never to a host named in the request.
+            token, admin_email, admin_password, secret_error = resolve_baserow_secrets(
+                api_url, data.get("token"), data.get("admin_email"), data.get("admin_password")
+            )
+            if secret_error:
+                return jsonify({"error": secret_error}), 400
             result = discover_baserow_schema(
                 api_url=api_url,
                 token=token,
@@ -1174,6 +1172,8 @@ def create_app(db_path=None):
             res = restore_backup(backup_id)
             client.reload_config()
             return jsonify(res)
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
         except Exception as e:
             logger.exception("Error restoring backup")
             return jsonify({"error": str(e)}), 500
@@ -1181,8 +1181,11 @@ def create_app(db_path=None):
     @app.route('/api/backup/download/<backup_id>', methods=['GET'])
     def download_backup_zip(backup_id):
         try:
-            from app.backup_manager import get_backups_dir, materialize_full_archive
-            zip_path = os.path.join(get_backups_dir(), f"{backup_id}.zip")
+            from app.backup_manager import backup_zip_path, materialize_full_archive
+            try:
+                zip_path = backup_zip_path(backup_id)
+            except ValueError as e:
+                return jsonify({"error": str(e)}), 400
             if not os.path.exists(zip_path):
                 return jsonify({"error": "Backup file not found"}), 404
             materialized_path = materialize_full_archive(backup_id)
@@ -1224,6 +1227,8 @@ def create_app(db_path=None):
             if success:
                 return jsonify({"status": "success", "backup_id": backup_id})
             return jsonify({"error": "Backup not found"}), 404
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
         except Exception as e:
             logger.exception("Error deleting backup")
             return jsonify({"error": str(e)}), 500

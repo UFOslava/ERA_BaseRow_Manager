@@ -1,4 +1,5 @@
 import os
+import re
 import io
 import json
 import time
@@ -34,6 +35,23 @@ def get_backups_dir() -> str:
     """Ensures and returns the backups storage directory."""
     os.makedirs(BACKUPS_DIR, exist_ok=True)
     return BACKUPS_DIR
+
+
+_BACKUP_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,199}$")
+
+
+def backup_zip_path(backup_id: str) -> str:
+    """
+    Path of a backup archive inside the backups directory. Accepts the id with or without '.zip'.
+    Raises ValueError for an id that is not a plain archive name (path separators, '..', etc.),
+    so callers cannot reach files outside the backups directory.
+    """
+    clean_id = str(backup_id or "")
+    if clean_id.endswith(".zip"):
+        clean_id = clean_id[:-4]
+    if not _BACKUP_ID_RE.match(clean_id) or ".." in clean_id:
+        raise ValueError(f"Invalid backup id {backup_id!r}.")
+    return os.path.join(get_backups_dir(), f"{clean_id}.zip")
 
 
 def get_blobs_dir(backups_path: str = None) -> str:
@@ -410,8 +428,7 @@ def list_backups() -> list:
 
 def delete_backup(backup_id: str) -> bool:
     """Deletes a specific backup zip file."""
-    backups_path = get_backups_dir()
-    zip_path = os.path.join(backups_path, f"{backup_id}.zip")
+    zip_path = backup_zip_path(backup_id)
     if os.path.exists(zip_path):
         os.remove(zip_path)
         logger.info(f"Deleted backup archive: {backup_id}.zip")
@@ -560,8 +577,8 @@ def restore_backup(backup_id: str, api_url: str = None, token: str = None) -> di
     api_url = (api_url or os.getenv("BASEROW_API_URL", "http://localhost:7070")).rstrip("/")
     token = token or os.getenv("BASEROW_TOKEN", "")
     backups_path = get_backups_dir()
-    clean_id = backup_id[:-4] if backup_id.endswith(".zip") else backup_id
-    zip_path = os.path.join(backups_path, f"{clean_id}.zip")
+    zip_path = backup_zip_path(backup_id)
+    clean_id = os.path.basename(zip_path)[:-4]
 
     if not os.path.exists(zip_path):
         raise FileNotFoundError(f"Backup archive {clean_id}.zip not found.")
@@ -729,8 +746,8 @@ def materialize_full_archive(backup_id: str, dest_path: str = None) -> str:
     Returns path to materialized ZIP.
     """
     backups_path = get_backups_dir()
-    clean_id = backup_id[:-4] if backup_id.endswith(".zip") else backup_id
-    src_zip_path = os.path.join(backups_path, f"{clean_id}.zip")
+    src_zip_path = backup_zip_path(backup_id)
+    clean_id = os.path.basename(src_zip_path)[:-4]
 
     if not os.path.exists(src_zip_path):
         raise FileNotFoundError(f"Backup archive {clean_id}.zip not found.")

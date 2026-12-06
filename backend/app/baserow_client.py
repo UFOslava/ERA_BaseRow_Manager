@@ -4073,26 +4073,26 @@ class BaserowClient:
     # WI Templates API
     def get_wi_templates(self):
         url = f"{self.api_url}/api/database/rows/table/{self.table_wi_templates}/?user_field_names=true"
-        response = requests.get(url, headers=self.headers)
+        response = requests.get(url, headers=self.headers, timeout=15)
         if response.status_code == 200:
             return response.json().get("results", [])
         return []
 
     def create_wi_template(self, data):
         url = f"{self.api_url}/api/database/rows/table/{self.table_wi_templates}/?user_field_names=true"
-        response = requests.post(url, headers=self.headers, json=data)
+        response = requests.post(url, headers=self.headers, json=data, timeout=15)
         response.raise_for_status()
         return response.json()
 
     def update_wi_template(self, row_id, data):
         url = f"{self.api_url}/api/database/rows/table/{self.table_wi_templates}/{row_id}/?user_field_names=true"
-        response = requests.patch(url, headers=self.headers, json=data)
+        response = requests.patch(url, headers=self.headers, json=data, timeout=15)
         response.raise_for_status()
         return response.json()
 
     def delete_wi_template(self, row_id):
         url = f"{self.api_url}/api/database/rows/table/{self.table_wi_templates}/{row_id}/"
-        response = requests.delete(url, headers=self.headers)
+        response = requests.delete(url, headers=self.headers, timeout=15)
         response.raise_for_status()
         return True
 
