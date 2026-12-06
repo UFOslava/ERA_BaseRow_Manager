@@ -2,9 +2,11 @@ import logging
 import io
 import requests
 import os
-from flask import Flask, Response, jsonify, request, send_file
+from flask import Flask, Response, g, jsonify, request, send_file
 from flask_cors import CORS
 from app.baserow_client import BaserowClient, row_cache_scope
+from app import mcp_write_guard
+from app.mcp_write_guard import GuardedClient
 from app.baserow_init import (
     get_auth_status_summary,
     discover_baserow_schema,
@@ -33,6 +35,31 @@ class RowCacheMiddleware:
             return self.wsgi_app(environ, start_response)
 
 
+_AUDITED_METHODS = ("POST", "PUT", "PATCH", "DELETE")
+
+# POST routes that only read or test, and so are not audit-logged.
+_NOT_AUDITED = {
+    ("POST", "/api/auth/test"),
+    ("POST", "/api/bom/scan/rescan"),
+    ("POST", "/api/bom/items/<int:item_id>/instruction-sets/<int:set_index>/export-wi"),
+}
+
+
+def _audit_args():
+    """The request's arguments for its audit entry: URL parameters, query, JSON body, file names."""
+    args = dict(request.view_args or {})
+    if request.args:
+        args["query"] = request.args.to_dict()
+    body = request.get_json(silent=True)
+    if body is not None:
+        args["body"] = body
+    elif request.form:
+        args["form"] = request.form.to_dict()
+    if request.files:
+        args["files"] = [f.filename for f in request.files.values()]
+    return args
+
+
 def create_app(db_path=None):
     setup_logging()
     logger.info("Starting up Flask application")
@@ -46,7 +73,36 @@ def create_app(db_path=None):
         response.headers["Expires"] = "0"
         return response
 
-    client = BaserowClient()
+    # Web UI writes go through the same guard as MCP writes, so each one lands in the audit log
+    # (via="ui") with a change_id, its before/after values and, later, the logged-in user.
+    raw_client = BaserowClient()
+    client = GuardedClient(raw_client)
+
+    @app.before_request
+    def open_ui_audit_scope():
+        if request.method not in _AUDITED_METHODS or not request.path.startswith("/api/"):
+            return None
+        rule = request.url_rule.rule if request.url_rule is not None else request.path
+        if (request.method, rule) in _NOT_AUDITED:
+            return None
+        g.ui_audit_token = mcp_write_guard.start_ui_scope(f"{request.method} {rule}", _audit_args())
+        return None
+
+    @app.after_request
+    def close_ui_audit_scope(response):
+        token = g.pop("ui_audit_token", None)
+        if token is not None:
+            change_id = mcp_write_guard.finish_ui_scope(token, response.status_code)
+            if change_id:
+                response.headers["X-ERA-Change-Id"] = change_id
+        return response
+
+    @app.teardown_request
+    def drop_ui_audit_scope(exc):
+        # Only reached with a token left when the view raised and after_request did not run.
+        token = g.pop("ui_audit_token", None)
+        if token is not None:
+            mcp_write_guard.finish_ui_scope(token, 500)
 
     def is_auth_configured():
         return bool(client.token and str(client.token).strip() and client.table_bom)
@@ -568,7 +624,7 @@ def create_app(db_path=None):
             success = client.scanner.save_definitions(data)
             if success:
                 client.scanner.reset()
-                client.scanner.start_scan(client)
+                client.scanner.start_scan(raw_client)
                 return jsonify({"status": "success", "definitions": client.scanner.load_definitions()})
             else:
                 return jsonify({"error": "Failed to save problem definitions"}), 500
@@ -579,7 +635,7 @@ def create_app(db_path=None):
     def get_definition_count(definition_id):
         try:
             if client.scanner.status == "pending":
-                client.scanner.start_scan(client)
+                client.scanner.start_scan(raw_client)
             count, status = client.scanner.get_problem_count(definition_id)
             if status == "not_found":
                 return jsonify({"id": definition_id, "count": None, "status": "unsaved"}), 404
@@ -591,7 +647,7 @@ def create_app(db_path=None):
     def trigger_rescan():
         try:
             client.scanner.reset()
-            client.scanner.start_scan(client)
+            client.scanner.start_scan(raw_client)
             return jsonify({"status": "running"})
         except Exception as e:
             return jsonify({"error": str(e)}), 500
