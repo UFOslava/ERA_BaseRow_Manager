@@ -1,3 +1,4 @@
+import { escapeHtml } from './escape.js';
 import { fetchGraphNexus, fetchGraphChildren, getHealth, checkGlobalAuthStatus, createAssembly, fetchRules, deleteAssembly, fetchItemParents, updateItem, searchItems, fetchInstructionSets } from './api.js';
 
 const canvas = document.getElementById('map-canvas');
@@ -2047,15 +2048,6 @@ initFilters();
 loadGraph();
 requestAnimationFrame(loop);
 
-function escapeHtml(str) {
-  if (!str) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;');
-}
 
 function formatItemForNode(rawItem) {
   const pn = rawItem['Part Number'] || rawItem.part_number || '';
@@ -2256,7 +2248,7 @@ function showRadialMenu(x, y, node) {
 
       itemDiv.innerHTML = `
         <div style="font-size: 0.82rem; font-weight: 600; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${escapeHtml(p.description || '')}">${escapeHtml(p.description || 'No description')}</div>
-        <div style="font-size: 0.72rem; color: ${p.pn_tag?.color || 'var(--color-gold-bright)'}; font-family: monospace;">${escapeHtml(p.full_pn || p.part_number || '')}</div>
+        <div style="font-size: 0.72rem; color: ${escapeHtml(p.pn_tag?.color || 'var(--color-gold-bright)')}; font-family: monospace;">${escapeHtml(p.full_pn || p.part_number || '')}</div>
       `;
 
       itemDiv.onmouseenter = () => { itemDiv.style.background = 'rgba(197, 160, 89, 0.25)'; };
@@ -2492,7 +2484,7 @@ function showSearchPopup(clientX, clientY, worldPos) {
 
       div.innerHTML = `
         <div style="display: flex; justify-content: space-between; align-items: center;">
-          <span style="font-weight: 600; font-size: 0.85rem; color: ${item.pn_tag?.color || 'var(--color-gold-bright)'}">${escapeHtml(item.part_number)}</span>
+          <span style="font-weight: 600; font-size: 0.85rem; color: ${escapeHtml(item.pn_tag?.color || 'var(--color-gold-bright)')}">${escapeHtml(item.part_number)}</span>
           <span style="font-size: 0.7rem; padding: 1px 5px; border-radius: 2px; background: rgba(255,255,255,0.05); color: var(--text-secondary);">${escapeHtml(item.state)}</span>
         </div>
         <div style="font-size: 0.75rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(item.description || 'No description')}</div>
