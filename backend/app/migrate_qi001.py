@@ -274,7 +274,6 @@ def _ensure_fields(api_url, headers, bom_id, apply):
         {"name": "Released date", "type": "date"},
         {"name": "Software version", "type": "text"},
         {"name": "Serialized", "type": "boolean"},
-        {"name": "Lot-controlled", "type": "boolean"},
         {"name": "Critical component", "type": "boolean"},
         {"name": "Critical component list item no.", "type": "text"},
     ]
@@ -337,97 +336,6 @@ def _ensure_approved_table(api_url, headers, db_id, apply):
                 timeout=20,
             ).raise_for_status()
     return table_id, actions
-
-
-def _ensure_units_schema(api_url, headers, db_id, apply):
-    """Create the three QI-001 unit tables and their fields when absent."""
-    actions = []
-    bom_table_id = int(os.getenv("BASEROW_TABLE_BOM", "508"))
-    tables = requests.get(
-        f"{api_url}/api/database/tables/database/{db_id}/", headers=headers, timeout=15
-    ).json()
-    by_name = {t.get("name"): t for t in tables}
-
-    def link(name):
-        return {"name": name, "type": "link_row"}
-
-    specs = [
-        ("Units", [
-            {"name": "Serial number", "type": "text"},
-            {"name": "Type", "type": "single_select",
-             "select_options": [{"value": v} for v in ("X", "P", "C", "D", "S", "R")]},
-            {"name": "Alias", "type": "text"},
-            {"name": "Item", "type": "link_row", "link_row_table_id": bom_table_id},
-            {"name": "Assigned date", "type": "date"},
-            {"name": "Status", "type": "single_select",
-             "select_options": [{"value": v} for v in
-                                ("In build", "In test", "At test lab", "Delivered", "Returned", "Retired")]},
-            {"name": "Location / owner", "type": "text"},
-            {"name": "Parent unit", "type": "link_row"},
-            {"name": "Replaces", "type": "link_row"},
-            {"name": "Replaced by", "type": "link_row"},
-        ]),
-        ("Unit Configuration", [
-            {"name": "Unit", "type": "link_row"},
-            {"name": "Item", "type": "link_row", "link_row_table_id": bom_table_id},
-            {"name": "Serial / manufacturer SN / lot", "type": "text"},
-            {"name": "Software version", "type": "text"},
-            {"name": "Deviation", "type": "text"},
-            {"name": "Valid from", "type": "date"},
-            {"name": "Valid to", "type": "date"},
-        ]),
-        ("Unit Events", [
-            {"name": "Unit", "type": "link_row"},
-            {"name": "Date", "type": "date"},
-            {"name": "Type", "type": "single_select",
-             "select_options": [{"value": v} for v in
-                                ("build", "test", "rework", "repair", "software update",
-                                 "refurbishment", "shipment", "return", "cut-in")]},
-            {"name": "Description", "type": "long_text"},
-            {"name": "Author", "type": "text"},
-            {"name": "Reference", "type": "text"},
-        ]),
-    ]
-
-    ids = {}
-    for name, fields in specs:
-        table = by_name.get(name)
-        if table is None:
-            actions.append(f"create table {name}")
-            if not apply:
-                continue
-            resp = requests.post(
-                f"{api_url}/api/database/tables/database/{db_id}/",
-                headers=headers,
-                json={"name": name},
-                timeout=20,
-            )
-            resp.raise_for_status()
-            table = resp.json()
-        ids[name] = table["id"]
-
-    if not apply:
-        return ids, actions
-
-    for name, fields in specs:
-        table_id = ids[name]
-        existing = {f.get("name") for f in _fields(api_url, headers, table_id)}
-        for spec in fields:
-            if spec["name"] in existing:
-                continue
-            spec = dict(spec)
-            if spec.get("type") == "link_row" and "link_row_table_id" not in spec:
-                target = "Units" if spec["name"] in ("Parent unit", "Replaces", "Replaced by", "Unit") else None
-                if target and target in ids:
-                    spec["link_row_table_id"] = int(ids[target])
-            actions.append(f"add {name}.{spec['name']}")
-            requests.post(
-                f"{api_url}/api/database/fields/table/{table_id}/",
-                headers=headers,
-                json=spec,
-                timeout=20,
-            ).raise_for_status()
-    return ids, actions
 
 
 def _propose_approved_manufacturers(bom_rows, manufacturers, existing):
@@ -591,8 +499,6 @@ def main(argv=None):
 
     approved_table_id, approved_actions = _ensure_approved_table(api_url, headers, db_id, args.apply)
     print(f"Approved Manufacturers schema actions: {approved_actions or 'none'}")
-    unit_ids, unit_actions = _ensure_units_schema(api_url, headers, db_id, args.apply)
-    print(f"Unit tables schema actions: {unit_actions or 'none'}")
 
     rows = _all_rows(api_url, headers, bom_id)
     manufacturers_id = _table_id(api_url, headers, db_id, "BASEROW_TABLE_MANUFACTURERS", "Manufacturers")

@@ -17,7 +17,6 @@ from app import mcp_write_guard
 from tests.fake_baserow import (
     FakeBaserow, TABLE_ENV, TABLE_BOM, TABLE_ASSEMBLY, TABLE_INSTRUCTIONS,
     TABLE_MANUFACTURERS, TABLE_SUPPLIERS, STATES, TABLE_APPROVED_MANUFACTURERS,
-    TABLE_UNITS, TABLE_UNIT_CONFIGURATION, TABLE_UNIT_EVENTS,
 )
 
 FAN_B = 20
@@ -859,44 +858,11 @@ def test_approved_manufacturer_crud_and_item_flags(env):
 
     flags = call(
         "update_item", part_number_or_id=str(FAN_B), serialized=True,
-        lot_controlled=True, critical_component=True,
+        critical_component=True,
         critical_component_list_item_no="CC-7",
     )
     assert "error" not in flags, flags
     updated_row = row(fake, TABLE_BOM, FAN_B)
     assert updated_row["Serialized"] is True
-    assert updated_row["Lot-controlled"] is True
     assert updated_row["Critical component"] is True
     assert updated_row["Critical component list item no."] == "CC-7"
-
-# ---------------------------------------------------------------- QI-001 units
-def test_unit_serial_generation_configuration_and_events(env):
-    fake, _, call = env
-    first = call("create_unit", item="40-00014 Rev.B", type="S", alias="0004",
-                 assigned_date="2026-11-19", location_owner="ERA")
-    assert first.get("ok") is True, first
-    assert first["serial_number"] == "S26323-0001"
-
-    second = call("create_unit", item="40-00014 Rev.B", type="S", assigned_date="2026-11-19")
-    assert second["serial_number"] == "S26323-0002"
-    proto = call("create_unit", item="40-00014 Rev.B", type="P", assigned_date="2026-11-19")
-    assert proto["serial_number"] == "P26323-0001"
-
-    sn = first["serial_number"]
-    config = call("add_unit_configuration", unit=sn, item="40-00014 Rev.B",
-                  serial="NMB-3110KL", valid_from="2026-11-19", valid_to="2026-11-30")
-    assert config.get("ok") is True, config
-    assert row(fake, TABLE_UNIT_CONFIGURATION, config["configuration"]["id"])["Item"][0]["id"] == FAN_B
-
-    event = call("add_unit_event", unit=sn, type="build", date="2026-11-19",
-                 description="Built and measured", author="A. Britva")
-    assert event.get("ok") is True, event
-
-    detail = call("get_unit", sn=sn)
-    assert detail["unit"]["Serial number"] == sn
-    assert len(detail["configuration_as_built"]) == 1
-    assert detail["events"][0]["Type"]["value"] == "build"
-
-    listed = call("list_units", filter="0004")
-    assert listed["count"] == 1 and listed["units"][0]["Serial number"] == sn
-    assert call("add_unit_event", unit=sn, type="not-a-type")["error"].startswith("Invalid event type")

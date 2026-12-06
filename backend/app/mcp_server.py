@@ -19,7 +19,6 @@ import logging
 import asyncio
 import threading
 import functools
-from datetime import date, datetime
 from typing import Optional, Dict, Any, List, Union, Set
 from collections import defaultdict
 from mcp.server.mcpserver import MCPServer
@@ -568,44 +567,6 @@ def _resolve_contact(client: Any, contact_input: Union[str, int]) -> Optional[Li
     return [row["id"]] if row and row.get("id") is not None else None
 
 
-def _resolve_unit(client: Any, reference: Any) -> Optional[Dict[str, Any]]:
-    """Resolve a unit by row id, Serial number or Alias (case-insensitive)."""
-    if reference is None or str(reference).strip() == "":
-        return None
-    text = str(reference).strip()
-    if text.isdigit() and hasattr(client, "get_unit"):
-        try:
-            row = client.get_unit(int(text))
-            if isinstance(row, dict) and row.get("id"):
-                return row
-        except Exception:
-            pass
-    units = client.get_units() if hasattr(client, "get_units") else []
-    for row in units:
-        if str(row.get("Serial number") or "").strip().lower() == text.lower():
-            return row
-        if str(row.get("Name") or "").strip().lower() == text.lower():
-            return row
-        if str(row.get("Alias") or "").strip().lower() == text.lower():
-            return row
-    return None
-
-
-def _next_unit_serial(units: List[Dict[str, Any]], unit_type: str, assigned: date) -> str:
-    prefix = f"{unit_type}{assigned.strftime('%y%j')}-"
-    numbers = []
-    for row in units:
-        serial = str(row.get("Serial number") or row.get("Name") or "").strip()
-        if serial.startswith(prefix):
-            suffix = serial[len(prefix):]
-            if suffix.isdigit():
-                numbers.append(int(suffix))
-    nxt = (max(numbers) if numbers else 0) + 1
-    if nxt > 9999:
-        raise ValueError(f"No serial numbers left for {prefix} today.")
-    return f"{prefix}{nxt:04d}"
-
-
 def _resolve_link_list(
     client: Any,
     values: Any,
@@ -774,7 +735,6 @@ def _build_item_payload(client: Any, item: Optional[Dict[str, Any]], **fields: A
     # QI-001 traceability flags.
     for arg, field in (
         ("serialized", "Serialized"),
-        ("lot_controlled", "Lot-controlled"),
         ("critical_component", "Critical component"),
     ):
         if fields.get(arg) is not None:
@@ -890,7 +850,7 @@ _ITEM_OVERRIDE_KEYS = (
     "blackbox", "notes", "source_url", "sourced_by", "lot_size", "purchase_uom",
     "consumption_uom", "purchase_kit", "nre_cost", "disposition",
     "change_reference", "released_by", "released_date", "software_version",
-    "serialized", "lot_controlled", "critical_component", "critical_component_list_item_no",
+    "serialized", "critical_component", "critical_component_list_item_no",
 )
 
 _WI_LINK_FIELDS = ("Child Item", "Action Receiving Item", "Tool")
@@ -1610,7 +1570,6 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
         released_date: Optional[str] = None,
         software_version: Optional[str] = None,
         serialized: Optional[bool] = None,
-        lot_controlled: Optional[bool] = None,
         critical_component: Optional[bool] = None,
         critical_component_list_item_no: Optional[str] = None,
         dry_run: bool = False
@@ -1644,7 +1603,6 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
             released_date: Release date (YYYY-MM-DD); see released_by.
             software_version: Software version YYYY.MM.DD; category 60 (Software) items only.
             serialized: Whether each unit carries its own serial number.
-            lot_controlled: Whether incoming material is tracked by lot.
             critical_component: Whether the part is on the critical-component list.
             critical_component_list_item_no: The critical-component list item number.
             dry_run: When true nothing is written; the response lists the writes with a before/after diff.
@@ -1672,7 +1630,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                 disposition=disposition, change_reference=change_reference,
                 released_by=released_by, released_date=released_date,
                 software_version=software_version, part_number=part_number,
-                serialized=serialized, lot_controlled=lot_controlled,
+                serialized=serialized,
                 critical_component=critical_component,
                 critical_component_list_item_no=critical_component_list_item_no,
             )
@@ -1721,7 +1679,6 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
         released_date: Optional[str] = None,
         software_version: Optional[str] = None,
         serialized: Optional[bool] = None,
-        lot_controlled: Optional[bool] = None,
         critical_component: Optional[bool] = None,
         critical_component_list_item_no: Optional[str] = None,
         dry_run: bool = False
@@ -1758,7 +1715,6 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
             released_date: Release date (YYYY-MM-DD); see released_by.
             software_version: Software version YYYY.MM.DD; category 60 (Software) items only.
             serialized: Whether each unit carries its own serial number.
-            lot_controlled: Whether incoming material is tracked by lot.
             critical_component: Whether the part is on the critical-component list.
             critical_component_list_item_no: The critical-component list item number.
             dry_run: When true nothing is written; the response lists the writes with a before/after diff.
@@ -1780,7 +1736,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                 disposition=disposition, change_reference=change_reference,
                 released_by=released_by, released_date=released_date,
                 software_version=software_version,
-                serialized=serialized, lot_controlled=lot_controlled,
+                serialized=serialized,
                 critical_component=critical_component,
                 critical_component_list_item_no=critical_component_list_item_no,
                 part_number=item.get("Part Number"),
@@ -4575,291 +4531,6 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
         except Exception as e:
             logger.exception("MCP tool 'update_approved_manufacturer' failed")
             return json.dumps({"error": f"Failed to update approved manufacturer: {str(e)}"})
-
-    # =========================================================================
-    # TOOLS - UNITS, UNIT CONFIGURATION & UNIT EVENTS (QI-001 D-16)
-    # =========================================================================
-
-    _UNIT_TYPES = ("X", "P", "C", "D", "S", "R")
-    _UNIT_STATUSES = ("In build", "In test", "At test lab", "Delivered", "Returned", "Retired")
-    _UNIT_EVENT_TYPES = ("build", "test", "rework", "repair", "software update",
-                         "refurbishment", "shipment", "return", "cut-in")
-
-    def _parse_date(value: Any, field: str) -> tuple[Optional[date], Optional[str]]:
-        if value is None or str(value).strip() == "":
-            return None, None
-        try:
-            return date.fromisoformat(str(value).strip()), None
-        except ValueError:
-            return None, f"Invalid {field} {value!r}: use YYYY-MM-DD."
-
-    @tool()
-    @write_tool("create_unit")
-    def create_unit(
-        item: str,
-        type: str,
-        alias: str = "",
-        assigned_date: Optional[str] = None,
-        status: str = "In build",
-        location_owner: str = "",
-        parent_unit: Optional[str] = None,
-        replaces: Optional[str] = None,
-        dry_run: bool = False
-    ) -> str:
-        """
-        Create a serialized unit of an item revision and generate its serial number.
-
-        Serial format is <T>YYDDD-NNNN: T is the type letter, YY/DDD the assigned date, and
-        NNNN the next number of that type and day.
-
-        Args:
-            item: Part Number, Full PN or row ID of the product/serialized subassembly.
-            type: X, P, C, D, S or R. Fixed after creation.
-            alias: Legacy or friendly number (e.g. '0004').
-            assigned_date: YYYY-MM-DD; defaults to today and must match the serial's date part.
-            status: In build (default), In test, At test lab, Delivered, Returned, Retired.
-            location_owner: ERA, test lab name or customer.
-            parent_unit: Serial number or row ID of the unit this one is fitted to.
-            replaces: Serial number or row ID of the unit this one replaces.
-            dry_run: When true nothing is written; the response previews the write.
-        """
-        unit_type = str(type).strip().upper()
-        if unit_type not in _UNIT_TYPES:
-            return json.dumps({"error": f"Invalid type '{type}'. Must be one of {list(_UNIT_TYPES)}."})
-        if status not in _UNIT_STATUSES:
-            return json.dumps({"error": f"Invalid status '{status}'. Must be one of {list(_UNIT_STATUSES)}."})
-        try:
-            target = _find_item_by_pn_or_id(client, item)
-            if not target:
-                return json.dumps({"error": f"Item '{item}' not found."})
-            assigned, date_err = _parse_date(assigned_date, "assigned_date")
-            if date_err:
-                return json.dumps({"error": date_err})
-            assigned = assigned or date.today()
-            serial = _next_unit_serial(client.get_units(), unit_type, assigned)
-            parent = None
-            if parent_unit:
-                parent = _resolve_unit(client, parent_unit)
-                if not parent:
-                    return json.dumps({"error": f"Parent unit '{parent_unit}' not found."})
-            replaced = None
-            if replaces:
-                replaced = _resolve_unit(client, replaces)
-                if not replaced:
-                    return json.dumps({"error": f"Replaced unit '{replaces}' not found."})
-            payload = {
-                "Name": serial,
-                "Serial number": serial,
-                "Type": unit_type,
-                "Alias": str(alias or "").strip(),
-                "Item": [target["id"]],
-                "Assigned date": assigned.isoformat(),
-                "Status": status,
-                "Location / owner": str(location_owner or "").strip(),
-                "Parent unit": [parent["id"]] if parent else [],
-                "Replaces": [replaced["id"]] if replaced else [],
-            }
-            created = client.create_unit(payload)
-            return json.dumps({
-                "ok": True,
-                "serial_number": serial,
-                "assigned_date": assigned.isoformat(),
-                "unit": created,
-            }, indent=2, default=str)
-        except Exception as e:
-            logger.exception("MCP tool 'create_unit' failed")
-            return json.dumps({"error": f"Failed to create unit: {str(e)}"})
-
-    @tool()
-    def get_unit(sn: str) -> str:
-        """
-        Read one unit with its configuration as built and its current configuration.
-
-        'configuration_as_built' is the set of configuration rows valid on the unit's
-        Assigned date; 'configuration_current' is the set still valid today.
-
-        Args:
-            sn: Serial number (or numeric row ID / alias) of the unit.
-        """
-        try:
-            unit = _resolve_unit(client, sn)
-            if not unit:
-                return json.dumps({"error": f"Unit '{sn}' not found."})
-            rows = client.get_unit_configurations(unit["id"])
-            assigned, _ = _parse_date(unit.get("Assigned date"), "Assigned date")
-            as_of = assigned or date.today()
-            today = date.today()
-
-            def valid_on(row, day):
-                start, _ = _parse_date(row.get("Valid from"), "Valid from")
-                end, _ = _parse_date(row.get("Valid to"), "Valid to")
-                if start and start > day:
-                    return False
-                if end and end < day:
-                    return False
-                return True
-
-            as_built = [r for r in rows if valid_on(r, as_of)]
-            current = [r for r in rows if valid_on(r, today)]
-            return json.dumps({
-                "unit": unit,
-                "configuration_as_built": as_built,
-                "configuration_current": current,
-                "events": client.get_unit_events(unit["id"]),
-            }, indent=2, default=str)
-        except Exception as e:
-            logger.exception("MCP tool 'get_unit' failed")
-            return json.dumps({"error": f"Failed to read unit: {str(e)}"})
-
-    @tool()
-    @write_tool("add_unit_configuration")
-    def add_unit_configuration(
-        unit: str,
-        item: str,
-        serial: str = "",
-        software_version: str = "",
-        deviation: str = "",
-        valid_from: Optional[str] = None,
-        valid_to: Optional[str] = None,
-        dry_run: bool = False
-    ) -> str:
-        """
-        Add one row to a unit's configuration history.
-
-        Rows are never overwritten: a change closes the previous row with Valid to and adds
-        a new row. Valid from defaults to today; Valid to must not be before Valid from.
-
-        Args:
-            unit: Serial number or row ID of the unit.
-            item: Part Number, Full PN or row ID of the main assembly/part.
-            serial: Serial / manufacturer SN / lot of this configuration item.
-            software_version: YYYY.MM.DD; category 60 items only.
-            deviation: Any approved deviation from the released design.
-            valid_from: YYYY-MM-DD (default today).
-            valid_to: YYYY-MM-DD (optional; empty means still current).
-            dry_run: When true nothing is written; the response previews the write.
-        """
-        try:
-            unit_row = _resolve_unit(client, unit)
-            if not unit_row:
-                return json.dumps({"error": f"Unit '{unit}' not found."})
-            item_row = _find_item_by_pn_or_id(client, item)
-            if not item_row:
-                return json.dumps({"error": f"Item '{item}' not found."})
-            if software_version:
-                if not str(item_row.get("Part Number") or "").startswith("60-"):
-                    return json.dumps({"error": "'software_version' is only valid for category 60 (Software) items."})
-                sw_err = software_version_error(software_version)
-                if sw_err:
-                    return json.dumps({"error": sw_err})
-            start, start_err = _parse_date(valid_from, "valid_from")
-            end, end_err = _parse_date(valid_to, "valid_to")
-            if start_err or end_err:
-                return json.dumps({"error": start_err or end_err})
-            start = start or date.today()
-            if end and end < start:
-                return json.dumps({"error": "valid_to must not be before valid_from."})
-            full_pn = item_row.get("Full PN") or item_row.get("Part Number")
-            payload = {
-                "Name": f"{unit_row.get('Serial number') or unit_row.get('Name')} / {full_pn}",
-                "Unit": [unit_row["id"]],
-                "Item": [item_row["id"]],
-                "Serial / manufacturer SN / lot": str(serial or "").strip(),
-                "Software version": str(software_version or "").strip(),
-                "Deviation": str(deviation or "").strip(),
-                "Valid from": start.isoformat(),
-                "Valid to": end.isoformat() if end else None,
-            }
-            created = client.create_unit_configuration(payload)
-            return json.dumps({"ok": True, "configuration": created}, indent=2, default=str)
-        except Exception as e:
-            logger.exception("MCP tool 'add_unit_configuration' failed")
-            return json.dumps({"error": f"Failed to add unit configuration: {str(e)}"})
-
-    @tool()
-    @write_tool("add_unit_event")
-    def add_unit_event(
-        unit: str,
-        type: str,
-        date: Optional[str] = None,
-        description: str = "",
-        author: str = "",
-        reference: str = "",
-        dry_run: bool = False
-    ) -> str:
-        """
-        Append one event to a unit's history.
-
-        Args:
-            unit: Serial number or row ID of the unit.
-            type: build, test, rework, repair, software update, refurbishment, shipment,
-                  return or cut-in.
-            date: YYYY-MM-DD (default today).
-            description: What happened.
-            author: Who recorded it.
-            reference: Test report, PR, etc.
-            dry_run: When true nothing is written; the response previews the write.
-        """
-        if type not in _UNIT_EVENT_TYPES:
-            return json.dumps({"error": f"Invalid event type '{type}'. Must be one of {list(_UNIT_EVENT_TYPES)}."})
-        try:
-            unit_row = _resolve_unit(client, unit)
-            if not unit_row:
-                return json.dumps({"error": f"Unit '{unit}' not found."})
-            when, date_err = _parse_date(date, "date")
-            if date_err:
-                return json.dumps({"error": date_err})
-            when = when or datetime.now().date()
-            payload = {
-                "Name": f"{unit_row.get('Serial number') or unit_row.get('Name')} / {type} / {when.isoformat()}",
-                "Unit": [unit_row["id"]],
-                "Date": when.isoformat(),
-                "Type": type,
-                "Description": description or "",
-                "Author": author or "",
-                "Reference": reference or "",
-            }
-            created = client.create_unit_event(payload)
-            return json.dumps({"ok": True, "event": created}, indent=2, default=str)
-        except Exception as e:
-            logger.exception("MCP tool 'add_unit_event' failed")
-            return json.dumps({"error": f"Failed to add unit event: {str(e)}"})
-
-    @tool()
-    def list_units(filter: str = "", status: str = "", type: str = "", limit: int = 100) -> str:
-        """
-        List units with optional text and enum filters.
-
-        Args:
-            filter: Case-insensitive substring over serial, alias, item and location/owner.
-            status: Exact unit status.
-            type: Exact unit type (X/P/C/D/S/R).
-            limit: Maximum rows (default 100).
-        """
-        try:
-            try:
-                limit = max(1, min(int(limit), 200))
-            except (TypeError, ValueError):
-                limit = 100
-            needle = (filter or "").strip().lower()
-            out = []
-            for row in client.get_units():
-                if status and str(row.get("Status") or "") != status:
-                    continue
-                if type and str(row.get("Type") or "") != type:
-                    continue
-                blob = " ".join(str(row.get(k) or "") for k in (
-                    "Serial number", "Alias", "Location / owner", "Name",
-                )).lower()
-                if needle and needle not in blob:
-                    continue
-                out.append(row)
-                if len(out) >= limit:
-                    break
-            return json.dumps({"count": len(out), "units": out}, indent=2, default=str)
-        except Exception as e:
-            logger.exception("MCP tool 'list_units' failed")
-            return json.dumps({"error": f"Failed to list units: {str(e)}"})
 
     # =========================================================================
     # TOOLS - FILE ATTACHMENTS (DATASHEETS, IMAGES, LOGOS)
