@@ -57,9 +57,14 @@ def main():
         help="Authentication token for the MCP SSE server (defaults to MCP_AUTH_TOKEN env var)."
     )
     parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Enable Flask debug mode (local development only: never with a non-local --host)."
+    )
+    parser.add_argument(
         "--no-debug",
         action="store_true",
-        help="Disable debug mode."
+        help="Kept for compatibility; debug mode is now off unless --debug is given."
     )
 
     args, unknown = parser.parse_known_args()
@@ -92,7 +97,7 @@ def main():
 
     from app.main import create_app
     app = create_app()
-    debug_flag = not args.no_debug
+    debug_flag = bool(args.debug) and not args.no_debug
     # When MCP is spawned in background, avoid dual-spawning under werkzeug reloader
     app.run(host=args.host, port=args.port, debug=debug_flag, use_reloader=False if not args.no_mcp else debug_flag)
 
