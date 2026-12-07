@@ -6,6 +6,7 @@ from flask import Flask, Response, g, jsonify, request, send_file
 from flask_cors import CORS
 from app.baserow_client import BaserowClient, row_cache_scope
 from app import mcp_write_guard
+from app import auth
 from app.mcp_write_guard import GuardedClient
 from app.baserow_init import (
     get_auth_status_summary,
@@ -64,7 +65,14 @@ def create_app(db_path=None):
     setup_logging()
     logger.info("Starting up Flask application")
     app = Flask(__name__)
-    CORS(app, expose_headers=["Content-Disposition"])
+    auth_config = auth.AuthConfig.from_env()
+    if auth_config.enabled:
+        # Behind the HTTPS front door the UI and the API share one origin; no other site may call in.
+        CORS(app, origins=[auth_config.public_url], expose_headers=["Content-Disposition"])
+    else:
+        CORS(app, expose_headers=["Content-Disposition"])
+    # Sign-in and the per-request role check run before anything else (including the audit scope).
+    auth.init_app(app, config=auth_config)
 
     @app.after_request
     def add_header(response):
@@ -74,7 +82,7 @@ def create_app(db_path=None):
         return response
 
     # Web UI writes go through the same guard as MCP writes, so each one lands in the audit log
-    # (via="ui") with a change_id, its before/after values and, later, the logged-in user.
+    # (via="ui") with a change_id, its before/after values and the signed-in user.
     raw_client = BaserowClient()
     client = GuardedClient(raw_client)
 
@@ -92,7 +100,8 @@ def create_app(db_path=None):
     def close_ui_audit_scope(response):
         token = g.pop("ui_audit_token", None)
         if token is not None:
-            change_id = mcp_write_guard.finish_ui_scope(token, response.status_code)
+            change_id = mcp_write_guard.finish_ui_scope(token, response.status_code,
+                                                        user=auth.current_principal().label)
             if change_id:
                 response.headers["X-ERA-Change-Id"] = change_id
         return response
@@ -102,7 +111,7 @@ def create_app(db_path=None):
         # Only reached with a token left when the view raised and after_request did not run.
         token = g.pop("ui_audit_token", None)
         if token is not None:
-            mcp_write_guard.finish_ui_scope(token, 500)
+            mcp_write_guard.finish_ui_scope(token, 500, user=auth.current_principal().label)
 
     def is_auth_configured():
         return bool(client.token and str(client.token).strip() and client.table_bom)

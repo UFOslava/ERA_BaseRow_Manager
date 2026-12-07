@@ -39,6 +39,18 @@ def configured_table_ids(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def isolated_auth_store(tmp_path, monkeypatch):
+    """Sign-in off by default, and the session/agent-token database in a temporary file."""
+    monkeypatch.delenv("ERA_AUTH_MODE", raising=False)
+    monkeypatch.delenv("MCP_AUTH_TOKEN", raising=False)
+    monkeypatch.setenv("ERA_AUTH_DB", str(tmp_path / "auth.sqlite"))
+    from app import auth
+    auth._store = None
+    yield
+    auth._store = None
+
+
+@pytest.fixture(autouse=True)
 def isolated_audit_log(tmp_path, monkeypatch):
     """Keep the MCP write audit log out of the real backups volume during tests."""
     path = tmp_path / "audit_log.jsonl"
