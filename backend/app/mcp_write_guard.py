@@ -62,8 +62,22 @@ _current_scope: contextvars.ContextVar = contextvars.ContextVar("era_mcp_write_s
 # True while a guarded write method runs, so the raw Baserow requests it makes are not logged twice.
 _in_guarded_call: contextvars.ContextVar = contextvars.ContextVar("era_in_guarded_call", default=False)
 
-# Placeholder until the tool has user logins; every entry already carries the field.
+# Who is writing: set per MCP tool call to the agent's audit label (see mcp_server.py).
 UNKNOWN_USER = "unknown"
+_current_user: contextvars.ContextVar = contextvars.ContextVar("era_current_user", default=UNKNOWN_USER)
+
+
+def set_current_user(label: str):
+    """Set the user recorded in audit entries for the current context. Returns a reset token."""
+    return _current_user.set(label or UNKNOWN_USER)
+
+
+def reset_current_user(token) -> None:
+    _current_user.reset(token)
+
+
+def current_user() -> str:
+    return _current_user.get()
 
 # Request fields whose values are never written to the audit log.
 _SECRET_KEY_PARTS = ("token", "password", "secret", "api_key", "apikey", "authorization")
@@ -382,7 +396,7 @@ def write_tool(tool_name: str):
                 "timestamp": _now(),
                 "tool": tool_name,
                 "via": "mcp",
-                "user": UNKNOWN_USER,
+                "user": current_user(),
                 "args": scope.args,
                 "writes": scope.writes,
             }
@@ -465,6 +479,8 @@ def mark_reverted(change_id: str, revert_change_id: str, result: Dict[str, Any])
         "change_id": revert_change_id,
         "timestamp": _now(),
         "tool": "revert_change",
+        "via": "mcp",
+        "user": current_user(),
         "args": {"change_id": change_id},
         "reverts": change_id,
         "result": result,

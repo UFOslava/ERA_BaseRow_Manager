@@ -42,6 +42,49 @@ from app.baserow_client import (
 from app import backup_manager
 from app import mcp_write_guard
 from app.mcp_write_guard import GuardedClient, write_tool
+from app import auth
+
+# The shared MCP token from before per-agent tokens. It still works, recorded as "agent:legacy",
+# until every agent has its own token. Set by create_mcp_app(); defaults to MCP_AUTH_TOKEN.
+_legacy_mcp_token: Optional[str] = None
+
+
+def _legacy_token() -> str:
+    return (_legacy_mcp_token if _legacy_mcp_token is not None else os.getenv("MCP_AUTH_TOKEN", "")).strip()
+
+
+def _mcp_auth_required(static_token: str) -> bool:
+    """A credential is required once either the shared token or any agent token exists."""
+    if static_token:
+        return True
+    try:
+        return auth.get_store().has_active_agent_tokens()
+    except Exception:
+        logger.exception("Agent token store unavailable; requiring MCP authentication")
+        return True
+
+
+def _bearer(headers) -> Optional[str]:
+    if not headers:
+        return None
+    value = headers.get("authorization") or headers.get("Authorization") or ""
+    return value.split(" ", 1)[1].strip() if value.startswith("Bearer ") else None
+
+
+def principal_for_tool_call(context) -> "auth.Principal":
+    """Who is calling a tool: the agent behind the request's token, 'local' on stdio, else anonymous."""
+    try:
+        headers = context.headers if context is not None else None
+    except Exception:
+        headers = None
+    if headers is None:
+        return auth.Principal(label="local", role="admin", kind="local")
+    principal = auth.resolve_mcp_token(_bearer(headers), _legacy_token())
+    if principal is not None:
+        return principal
+    if not _mcp_auth_required(_legacy_token()):
+        return auth.ANONYMOUS
+    return auth.Principal(label="unauthenticated", role="", kind="anonymous")
 
 logger = logging.getLogger(__name__)
 
@@ -77,9 +120,10 @@ class MCPAuthMiddleware(BaseHTTPMiddleware):
             if query_token:
                 provided_token = query_token.strip()
 
-        # If a static token is configured but no token was provided, reject immediately.
-        # This restores the 401 behavior for missing tokens when OAuth is not fully configured.
-        if self.token and not provided_token:
+        auth_required = _mcp_auth_required(self.token)
+
+        # If a credential is required but none was provided, reject immediately.
+        if auth_required and not provided_token:
             challenge = f'Bearer resource_metadata="{self.resource_metadata_url}"' if self.resource_metadata_url else 'Bearer'
             from starlette.responses import JSONResponse
             return JSONResponse(
@@ -88,9 +132,9 @@ class MCPAuthMiddleware(BaseHTTPMiddleware):
                 headers={"WWW-Authenticate": challenge}
             )
 
-        # If a static token is configured and no OAuth resource metadata URL is present,
-        # reject invalid static tokens immediately.
-        if self.token and not self.resource_metadata_url and provided_token != self.token:
+        # Reject a credential that is neither an active agent token nor the shared legacy token.
+        if (auth_required and not self.resource_metadata_url
+                and auth.resolve_mcp_token(provided_token, self.token) is None):
             from starlette.responses import JSONResponse
             return JSONResponse(
                 {"error": "Unauthorized: Invalid or missing MCP authentication token"},
@@ -4700,6 +4744,12 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
     sdk_call_tool = server.call_tool
 
     async def call_tool_rejecting_unknown_args(name, arguments, context=None):
+        principal = principal_for_tool_call(context)
+        denial = auth.mcp_tool_denial(principal, name, arguments, mcp_write_guard.read_audit_log)
+        if denial and server._tool_manager.get_tool(name) is not None:
+            logger.info("MCP tool %s refused for %s (role %s)", name, principal.label, principal.role)
+            registered = server._tool_manager.get_tool(name)
+            return registered.fn_metadata.convert_result(json.dumps({"error": denial}))
         allowed = tool_params.get(name)
         unknown = sorted(set(arguments or {}) - allowed) if allowed is not None else []
         if unknown:
@@ -4711,7 +4761,11 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                     "stale: reconnect the MCP server to refresh it."
                 )
             }))
-        return await sdk_call_tool(name, arguments, context)
+        user_token = mcp_write_guard.set_current_user(principal.label)
+        try:
+            return await sdk_call_tool(name, arguments, context)
+        finally:
+            mcp_write_guard.reset_current_user(user_token)
 
     server.call_tool = call_tool_rejecting_unknown_args
 
@@ -4754,7 +4808,9 @@ def create_mcp_app(
     Creates a unified Starlette application hosting both SSE and StreamableHTTP transports.
     Also hosts health endpoints.
     """
+    global _legacy_mcp_token
     token = auth_token if auth_token is not None else os.getenv("MCP_AUTH_TOKEN", "")
+    _legacy_mcp_token = (token or "").strip()
     sec = TransportSecuritySettings(enable_dns_rebinding_protection=enable_dns_rebinding_protection)
     _log_auth_state(token)
     _install_token_redaction()
