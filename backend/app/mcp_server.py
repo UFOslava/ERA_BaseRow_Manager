@@ -1087,11 +1087,6 @@ def _affected_items_for_supplier(client: Any, supplier_row: Dict[str, Any]) -> L
 _DEFAULT_MAX_NODES_FULL = 400
 _DEFAULT_MAX_NODES_COMPACT = 2000
 
-# Baserow's maximum rows per page. Used as the candidate-pool size when a
-# search also applies a category/lifecycle filter that is evaluated locally.
-_SEARCH_CANDIDATE_CAP = 200
-
-
 class _DefaultQuantity(float):
     """Sentinel float subclass to distinguish default quantity 1.0 from an explicitly provided quantity."""
     pass
@@ -1280,7 +1275,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
         Search for items/parts in the ERA ERP database by query string, category name, or lifecycle state.
 
         Args:
-            query: Keyword for a full-text search across the item text fields (Part Number, Item description, External Part Number, Notes). A query shorter than 3 characters uses a local substring match on Part Number / name / description instead.
+            query: Words to find in the item text fields (Part Number, Full PN, Item description, Search helper, External Part Number, Manufacturer, Notes, Revision). Substring match, case- and divider-insensitive ('4000057' finds '40-00057'); every word must match; exact part-number hits come first.
             category: Optional category filter matching as a case-insensitive substring of the category name (e.g. 'Electrical COTS', 'Mechanical COTS', 'Assemblies & Kits').
             lifecycle_state: Optional lifecycle state filter matching as a case-insensitive substring (e.g. 'Production Use', 'Engineering Use'; the old stored spelling 'Engineerig Use' also matches).
             limit: Maximum number of items to return (default 50).
@@ -1293,12 +1288,11 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
             if limit <= 0:
                 return json.dumps({"count": 0, "items": []}, indent=2)
 
-            if query and len(query) >= 3:
-                # When a category/lifecycle filter is also applied, scan the full candidate
-                # page (Baserow's 200-row page cap) before filtering, otherwise a small
-                # `limit` starves matches that fall outside the first `limit` rows and the
-                # tool silently under-reports (e.g. limit=5 returned 3 of 24 real matches).
-                fetch_limit = _SEARCH_CANDIDATE_CAP if (category or lifecycle_state) else limit
+            if query:
+                # With a category/lifecycle filter, rank all matches before filtering,
+                # otherwise a small `limit` starves matches that fall outside the first
+                # `limit` rows (e.g. limit=5 returned 3 of 24 real matches).
+                fetch_limit = None if (category or lifecycle_state) else limit
                 items = client.search_items(query, limit=fetch_limit)
             else:
                 items = client.get_items()
@@ -1316,12 +1310,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                 if lifecycle_state and canonical_state_name(lifecycle_state).lower() not in canonical_state_name(state_name).lower():
                     continue
 
-                # Text filter if short query
                 name, desc = _extract_name_desc(it)
-                if query and len(query) < 3:
-                    text_blob = f"{it.get('Part Number', '')} {name or ''} {desc or ''}".lower()
-                    if query.lower() not in text_blob:
-                        continue
 
                 results.append({
                     "id": it.get("id"),

@@ -19,7 +19,8 @@ import {
   setFilterHasChildren, setCurrentViewMode, setParentCountsMap, setItemHasChildrenSet, setProblemsCountMap
 } from './explorer/state.js';
 import { openWiExportModal } from './explorer/wi-export.js';
-import { setButtonLoading, withBusy, highlightText, showToast, showLoadingToast, showConfirmModal } from './explorer/ui.js';
+import { setButtonLoading, withBusy, showToast, showLoadingToast, showConfirmModal } from './explorer/ui.js';
+import { itemMatchesQuery as matchItemQuery, isDirectPnOrSearchHelperMatch, hasNumericChar, highlightText, matchedFields } from './explorer/search.js';
 
 
 /**
@@ -1894,41 +1895,6 @@ function applyFilterAndRender() {
   renderTreeTable();
 }
 
-function stripDividers(str) {
-  return (str || '').replace(/[^a-z0-9]/gi, '').toLowerCase();
-}
-
-function hasNumericChar(str) {
-  return /\d/.test(str || '');
-}
-
-function isDirectPnOrSearchHelperMatch(item, query) {
-  if (!query || typeof query !== 'string') return false;
-  const qTrim = query.trim().toLowerCase();
-  if (!qTrim || !hasNumericChar(qTrim)) return false;
-  if (!item || typeof item !== 'object') return false;
-
-  const qStripped = stripDividers(qTrim);
-
-  const pn = (item.part_number || item["Part Number"] || item.pn || item.pn_number || '').trim().toLowerCase();
-  const fullPn = (item["Full PN"] || item.full_pn || item["Full Part Number"] || '').trim().toLowerCase();
-  const searchHelper = (item.search_helper || item["Search helper"] || item["Search Helper"] || '').trim().toLowerCase();
-  const extPn = (item.external_pn || item["External PN"] || item["External Part Number"] || item["Ext PN"] || item["Manufacturer PN"] || item["Supplier PN"] || item.external_part_number || '').trim().toLowerCase();
-
-  if (pn && qTrim === pn) return true;
-  if (fullPn && qTrim === fullPn) return true;
-  if (searchHelper && qTrim === searchHelper) return true;
-  if (extPn && qTrim === extPn) return true;
-
-  if (qStripped.length > 0) {
-    if (pn && stripDividers(pn) === qStripped) return true;
-    if (fullPn && stripDividers(fullPn) === qStripped) return true;
-    if (searchHelper && stripDividers(searchHelper) === qStripped) return true;
-    if (extPn && stripDividers(extPn) === qStripped) return true;
-  }
-  return false;
-}
-
 function compareItemsWithDirectMatchPriority(a, b, query) {
   if (query && hasNumericChar(query)) {
     const aDirect = isDirectPnOrSearchHelperMatch(a, query);
@@ -1944,55 +1910,7 @@ function compareItemsWithDirectMatchPriority(a, b, query) {
 }
 
 function itemMatchesQuery(item, query, mode = searchMode) {
-  if (!query || typeof query !== 'string' || !query.trim()) return true;
-  if (!item || typeof item !== 'object') return false;
-
-  let mfgStr = '';
-  const mfg = item.Manufacturer || item.manufacturer;
-  if (Array.isArray(mfg)) {
-    mfgStr = mfg.map(m => (m && typeof m === 'object' ? (m.value || m.name || '') : String(m || ''))).join(' ');
-  } else if (mfg && typeof mfg === 'object') {
-    mfgStr = mfg.value || mfg.name || '';
-  } else if (typeof mfg === 'string') {
-    mfgStr = mfg;
-  }
-
-  const rawFields = [
-    item.part_number || item["Part Number"] || item.pn || item.pn_number || '',
-    item["Full PN"] || item.full_pn || item["Full Part Number"] || '',
-    item.description || item["Item description"] || item["Description"] || item.desc || '',
-    item.search_helper || item["Search helper"] || item["Search Helper"] || '',
-    item.external_pn || item["External PN"] || item["External Part Number"] || item["Ext PN"] || item["Manufacturer PN"] || item["Supplier PN"] || item.external_part_number || '',
-    item.notes || item["Notes"] || item["Comments"] || item["Remarks"] || '',
-    item.revision || item["Revision"] || item["Rev"] || '',
-    item.pcb_symbol || item["PCB Symbol"] || item["Designator"] || item["RefDes"] || '',
-    mfgStr
-  ];
-
-  // Build raw combined string and divider-stripped combined string
-  const combined = rawFields.join(' ').toLowerCase();
-  const combinedNoDividers = rawFields.map(f => stripDividers(f)).join(' ');
-
-  // Tokenise on whitespace — every non-empty token counts
-  const tokens = query.toLowerCase().split(/\s+/).filter(t => t.length > 0);
-  if (tokens.length === 0) return true;
-
-  const matchToken = (token) => {
-    if (combined.includes(token)) return true;
-    const strippedToken = stripDividers(token);
-    if (strippedToken.length > 0 && combinedNoDividers.includes(strippedToken)) {
-      return true;
-    }
-    return false;
-  };
-
-  const currentMode = mode || searchMode || 'all';
-  if (currentMode === 'any') {
-    return tokens.some(token => matchToken(token));
-  } else {
-    // default: 'all' — every token must appear somewhere in the combined string
-    return tokens.every(token => matchToken(token));
-  }
+  return matchItemQuery(item, query, mode || searchMode || 'all');
 }
 
 function nodeMatchesQuery(node, query) {
@@ -2186,7 +2104,7 @@ function renderTreeTable() {
     
     const textSpan = document.createElement('span');
     textSpan.className = 'node-text';
-    textSpan.textContent = node.description || '';
+    textSpan.innerHTML = highlightText(node.description || '', node.isMatch ? searchQuery : '');
     
     const stateName = node.state || 'Unknown';
     const stateColor = lookupByState(STATE_COLORS, stateName) || STATE_COLORS['Unknown'];
@@ -2205,7 +2123,7 @@ function renderTreeTable() {
     
     const pnSpan = document.createElement('span');
     pnSpan.className = 'pn-number';
-    pnSpan.textContent = node.part_number || '';
+    pnSpan.innerHTML = highlightText(node.part_number || '', node.isMatch ? searchQuery : '');
     pnCol.appendChild(pnSpan);
     
     const revs = getRevisionsForPN(node.part_number, node);
@@ -2401,6 +2319,9 @@ function normalizeItemForTree(item) {
     search_helper: searchHelper,
     external_pn: extPn,
     notes: notes,
+    full_pn: item.full_pn || item["Full PN"] || '',
+    manufacturer: item.manufacturer || item.Manufacturer || '',
+    pcb_symbol: item.pcb_symbol || item["PCB Symbol"] || '',
     state: stateVal,
     pn_tag: pnTag,
     has_children: item.has_children,
@@ -2408,6 +2329,47 @@ function normalizeItemForTree(item) {
     problems_count: item.problems_count,
     children: item.children || []
   };
+}
+
+// Banner shown when the search found items that the category, state or
+// structure filters hide (by default only "Production Use" is shown).
+function renderHiddenMatchesNotice(count) {
+  const box = document.createElement('div');
+  box.className = 'search-hidden-notice';
+  const text = document.createElement('span');
+  text.textContent = `${count} more matching ${count === 1 ? 'part is' : 'parts are'} hidden by your filters.`;
+  const btn = document.createElement('button');
+  btn.className = 'btn btn-secondary';
+  btn.id = 'btn-show-hidden-matches';
+  btn.textContent = 'Show all';
+  btn.addEventListener('click', () => {
+    disabledCategories.clear();
+    disabledStates.clear();
+    setFilterHasParents(null);
+    setFilterHasChildren(null);
+    renderDrawerCategories();
+    renderDrawerStates();
+    renderDrawerStructural();
+    renderFlatBomTable();
+  });
+  box.appendChild(text);
+  box.appendChild(btn);
+  return box;
+}
+
+// Small line under a search hit naming the field that matched, when the
+// match is not visible in the description or part number.
+function renderSearchHitLine(item) {
+  if (!searchQuery) return null;
+  const hidden = matchedFields(item, searchQuery).filter(f => !['description', 'pn', 'full_pn', 'revision'].includes(f.key));
+  const visible = matchedFields(item, searchQuery).some(f => ['description', 'pn'].includes(f.key));
+  if (visible || hidden.length === 0) return null;
+  const line = document.createElement('span');
+  line.className = 'search-hit-field';
+  line.innerHTML = hidden.slice(0, 2)
+    .map(f => `${escapeHtml(f.label)}: ${highlightText(f.value.length > 80 ? f.value.slice(0, 80) + '…' : f.value, searchQuery)}`)
+    .join(' · ');
+  return line;
 }
 
 function renderFlatBomTable() {
@@ -2423,10 +2385,10 @@ function renderFlatBomTable() {
   }
 
   const normalized = itemsToUse.map(normalizeItemForTree);
-  const grouped = filterDuplicateRevisions(normalized);
 
-  // Filter: only matching items displayed (no grayed out items in Flat BOM)
-  const matching = grouped.filter(item => {
+  // Filter first, then collapse revisions: collapsing first hid every older
+  // revision before the search or state filter ever saw it.
+  const passesDrawerFilters = (item) => {
     const catName = (item.pn_tag && item.pn_tag.name) || 'Unknown';
     if (disabledCategories.has(catName)) return false;
     const stateName = item.state || 'Unknown';
@@ -2439,14 +2401,28 @@ function renderFlatBomTable() {
       const hasChildren = itemHasChildrenSet.has(Number(item.id)) || Boolean(item.has_children);
       if (hasChildren !== filterHasChildren) return false;
     }
-    if (searchQuery && !itemMatchesQuery(item, searchQuery, searchMode)) return false;
     return true;
-  });
+  };
+  const searchHits = searchQuery
+    ? normalized.filter(item => itemMatchesQuery(item, searchQuery, searchMode))
+    : normalized;
+  // Filter: only matching items displayed (no grayed out items in Flat BOM)
+  const matching = filterDuplicateRevisions(searchHits.filter(passesDrawerFilters));
+  const hiddenByFilters = searchQuery
+    ? filterDuplicateRevisions(searchHits).length - matching.length
+    : 0;
 
   matching.sort((a, b) => compareItemsWithDirectMatchPriority(a, b, searchQuery));
 
+  if (hiddenByFilters > 0) {
+    activeTreeContainer.appendChild(renderHiddenMatchesNotice(hiddenByFilters));
+  }
+
   if (matching.length === 0) {
-    activeTreeContainer.innerHTML = '<div class="loading-spinner">No matching parts found.</div>';
+    const empty = document.createElement('div');
+    empty.className = 'loading-spinner';
+    empty.textContent = 'No matching parts found.';
+    activeTreeContainer.appendChild(empty);
     return;
   }
 
@@ -2522,17 +2498,19 @@ function renderFlatBomRow(item) {
 
   const textSpan = document.createElement('span');
   textSpan.className = 'node-text';
-  textSpan.textContent = item.description || '';
+  textSpan.innerHTML = highlightText(item.description || '', searchQuery);
 
   descCol.appendChild(stateDot);
   descCol.appendChild(textSpan);
+  const hitLine = renderSearchHitLine(item);
+  if (hitLine) descCol.appendChild(hitLine);
 
   const pnCol = document.createElement('div');
   pnCol.className = 'col-pn';
 
   const pnSpan = document.createElement('span');
   pnSpan.className = 'pn-number';
-  pnSpan.textContent = item.part_number || '';
+  pnSpan.innerHTML = highlightText(item.part_number || '', searchQuery);
   pnCol.appendChild(pnSpan);
 
   const revs = getRevisionsForPN(item.part_number, item);
@@ -4435,8 +4413,8 @@ function renderAssemblyParentList() {
     const eolTag = isEol && displayState ? `<span class="badge badge-eol-warning">${escapeHtml(displayState)}</span>` : '';
 
     row.innerHTML = `
-      <div class="row-pn" style="${pnStyle}">${escapeHtml(item["Part Number"])}${eolTag}</div>
-      <div class="row-desc" style="${descStyle}">${escapeHtml(item["Item description"] || 'No description')}</div>
+      <div class="row-pn" style="${pnStyle}">${highlightText(item["Part Number"] || '', query)}${eolTag}</div>
+      <div class="row-desc" style="${descStyle}">${item["Item description"] ? highlightText(item["Item description"], query) : 'No description'}</div>
     `;
     row.addEventListener('click', () => {
       assemblySelectedParentId = item.id;
@@ -4512,8 +4490,8 @@ function renderAssemblyChildList() {
     const eolTag = isEol && displayState ? `<span class="badge badge-eol-warning">${escapeHtml(displayState)}</span>` : '';
 
     row.innerHTML = `
-      <div class="row-pn" style="${pnStyle}">${escapeHtml(item["Part Number"])}${eolTag}</div>
-      <div class="row-desc" style="${descStyle}">${escapeHtml(item["Item description"] || 'No description')}</div>
+      <div class="row-pn" style="${pnStyle}">${highlightText(item["Part Number"] || '', query)}${eolTag}</div>
+      <div class="row-desc" style="${descStyle}">${item["Item description"] ? highlightText(item["Item description"], query) : 'No description'}</div>
     `;
     row.addEventListener('click', () => {
       assemblySelectedChildId = item.id;
@@ -6057,8 +6035,8 @@ function _renderPickerItems(items, query = '') {
 
     const fullPn = getFullPn(item);
     const desc = item["Item description"] || item["Description"] || '';
-    textSpan.textContent = `${fullPn} - ${desc}`;
-    textSpan.title = textSpan.textContent;
+    textSpan.innerHTML = highlightText(`${fullPn} - ${desc}`, query);
+    textSpan.title = `${fullPn} - ${desc}`;
 
     const selectBtn = document.createElement('button');
     selectBtn.type = 'button';

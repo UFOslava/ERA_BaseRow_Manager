@@ -1897,7 +1897,7 @@ def test_search_items_filter_uses_full_candidate_pool(mock_client):
     """A category filter must not be starved by a small `limit`.
 
     The tool fetches candidates, then filters locally, so when a filter is present it
-    must widen the fetch to the page cap instead of the user's `limit`.
+    must rank all matches (limit=None) instead of stopping at the user's `limit`.
     """
     async def _test():
         server = create_mcp_server(mock_client)
@@ -1906,9 +1906,9 @@ def test_search_items_filter_uses_full_candidate_pool(mock_client):
             "query": "Connector", "category": "Electrical COTS", "limit": 5})
         data = json.loads(res.content[0].text)
         assert "error" not in data
-        # Candidate pool widened beyond the user limit (Baserow page cap).
-        called_limit = mock_client.search_items.call_args.kwargs.get("limit")
-        assert called_limit is not None and called_limit > 5
+        # Every match is considered before the category filter.
+        assert "limit" in mock_client.search_items.call_args.kwargs
+        assert mock_client.search_items.call_args.kwargs["limit"] is None
 
         # With no filter, the user's limit is passed straight through.
         mock_client.search_items.reset_mock()
