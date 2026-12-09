@@ -1,4 +1,5 @@
 import { escapeHtml } from './escape.js';
+import { openRevisionDialog } from './revision-dialog.js';
 import { fetchBomTree, fetchTopLevelItems, fetchItem, updateItem, fetchScanStatus, getHealth, fetchRules, fetchManufacturers, uploadDatasheet, fetchFlatItems, searchItems, createAssembly, updateAssembly, deleteAssembly, createItem, duplicateItem, recategorizeItem, addItemRevision, fetchInstructionSets, fetchInstructionSetDetails, createInstructionStep, updateInstructionStep, deleteInstructionStep, reorderInstructionSteps, deleteInstructionSet, fetchQuickActionTemplates, fetchStates, fetchWiTemplates, fetchUoMs, exportWiDocument, checkGlobalAuthStatus } from './api.js';
 
 let rawTree = [];
@@ -3801,110 +3802,21 @@ function renderRevisionTags(currentItem) {
   revisionTagsContainer.appendChild(addTag);
 }
 
-// New Revision Dialog Logic (QI-001): the old revision becomes Superseded, so the user must
-// say what happens to its stock and give a change reference before anything is written.
-const DISPOSITION_OPTIONS = ['Use up', 'Rework', 'Scrap', 'Return to supplier', 'Hold'];
-
-function ensureAddRevisionModal() {
-  let modal = document.getElementById('add-revision-modal');
-  if (modal) return modal;
-  modal = document.createElement('div');
-  modal.id = 'add-revision-modal';
-  modal.className = 'modal-overlay';
-  modal.style.display = 'none';
-  modal.innerHTML = `
-    <div class="modal-card" style="max-width: 480px;">
-      <div class="modal-header">
-        <h2>New Revision</h2>
-        <button id="btn-close-add-revision" class="btn-close">&times;</button>
-      </div>
-      <div class="modal-body" style="padding: 1.5rem 0;">
-        <p id="add-revision-summary" style="margin: 0 0 1.25rem;"></p>
-        <div class="form-group" style="margin-bottom: 1.25rem;">
-          <label class="field-label" for="add-revision-disposition" style="margin-bottom: 0.5rem;">Old revision stock (disposition)</label>
-          <select id="add-revision-disposition" class="form-input">
-            <option value="">Choose…</option>
-            ${DISPOSITION_OPTIONS.map(d => `<option value="${d}">${d}</option>`).join('')}
-          </select>
-        </div>
-        <div class="form-group" style="margin-bottom: 0.5rem;">
-          <label class="field-label" for="add-revision-change-ref" style="margin-bottom: 0.5rem;">Change reference</label>
-          <input type="text" id="add-revision-change-ref" class="form-input" placeholder="CR/PR/ECO number or short reason, plus the date">
-        </div>
-        <p id="add-revision-error" style="color: var(--danger, #c0392b); margin: 0.75rem 0 0; display: none;"></p>
-      </div>
-      <div class="modal-footer" style="display: flex; justify-content: flex-end; gap: 1rem; width: 100%;">
-        <button id="btn-cancel-add-revision" class="btn btn-secondary">Cancel</button>
-        <button id="btn-confirm-add-revision" class="btn btn-gold">Create revision</button>
-      </div>
-    </div>`;
-  document.body.appendChild(modal);
-  return modal;
-}
-
+// New Revision: the QI-001 revision assessment dialog lives in revision-dialog.js.
 function openAddRevisionModal(item) {
-  if (!item) return;
-  const modal = ensureAddRevisionModal();
-  const summary = document.getElementById('add-revision-summary');
-  const disposition = document.getElementById('add-revision-disposition');
-  const changeRef = document.getElementById('add-revision-change-ref');
-  const errorEl = document.getElementById('add-revision-error');
-  const btnConfirm = document.getElementById('btn-confirm-add-revision');
-  const btnCancel = document.getElementById('btn-cancel-add-revision');
-  const btnClose = document.getElementById('btn-close-add-revision');
-
-  const pn = item['Part Number'] || '';
-  const rev = item.Revision || '';
-  summary.textContent = `${pn}${rev ? ' Rev.' + rev : ''} will become Superseded and its parent assemblies will use the new revision.`;
-  disposition.value = '';
-  changeRef.value = '';
-  errorEl.style.display = 'none';
-  errorEl.textContent = '';
-
-  modal.style.display = 'flex';
-  modal.offsetHeight; // force reflow
-  modal.classList.add('open');
-  disposition.focus();
-
-  const close = () => {
-    modal.classList.remove('open');
-    setTimeout(() => { modal.style.display = 'none'; }, 300);
-    btnConfirm.onclick = null;
-    btnCancel.onclick = null;
-    btnClose.onclick = null;
-    modal.onclick = null;
-  };
-  const showError = (msg) => {
-    errorEl.textContent = msg;
-    errorEl.style.display = 'block';
-  };
-
-  btnCancel.onclick = close;
-  btnClose.onclick = close;
-  modal.onclick = (e) => { if (e.target === modal) close(); };
-  btnConfirm.onclick = async () => {
-    if (isBusy) return;
-    const oldDisposition = disposition.value;
-    const changeReference = changeRef.value.trim();
-    if (!oldDisposition) return showError('Choose what happens to the old revision\'s stock.');
-    if (!changeReference) return showError('Give a change reference (CR/PR/ECO number or a short reason).');
-    const restoreBtn = setButtonLoading(btnConfirm, 'Creating…');
-    isBusy = true;
-    document.body.classList.add('ui-busy');
-    try {
-      const newItem = await addItemRevision(item.id, { oldDisposition, changeReference });
-      close();
+  return openRevisionDialog(item, {
+    isBusy: () => isBusy,
+    setBusy: (busy) => {
+      isBusy = busy;
+      document.body.classList.toggle('ui-busy', busy);
+    },
+    onError: (message) => showToast(`Failed to open the revision assessment: ${message}`, 'error'),
+    onCreated: (newItem) => {
       showToast(`Revision ${newItem.Revision || ''} created!`);
       isFlatItemsLoaded = false;
       navigateToItem(newItem.id);
-    } catch (err) {
-      showError(`Failed to create revision: ${err.message}`);
-    } finally {
-      restoreBtn();
-      isBusy = false;
-      document.body.classList.remove('ui-busy');
     }
-  };
+  });
 }
 
 // Create Item Dialog Logic

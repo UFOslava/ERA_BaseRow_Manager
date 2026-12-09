@@ -345,11 +345,20 @@ export async function duplicateItem(itemId, prefix, description, options = {}) {
   return res.json();
 }
 
-export async function addItemRevision(itemId, { oldDisposition, changeReference } = {}) {
+export async function fetchRevisionQuestionnaire(itemId) {
+  const res = await fetch(`${API_BASE_URL}/api/bom/items/${itemId}/revision-assessment`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || 'Failed to load the revision assessment');
+  }
+  return res.json();
+}
+
+export async function addItemRevision(itemId, { oldDisposition, changeReference, assessment } = {}) {
   const res = await fetch(`${API_BASE_URL}/api/bom/items/${itemId}/revision`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ old_disposition: oldDisposition, change_reference: changeReference })
+    body: JSON.stringify({ old_disposition: oldDisposition, change_reference: changeReference, assessment })
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
