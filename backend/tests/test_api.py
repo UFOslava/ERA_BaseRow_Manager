@@ -356,10 +356,26 @@ def test_add_item_revision_success(mock_baserow_client):
 
     app = create_app()
     with app.test_client() as test_client:
-        response = test_client.post('/api/bom/items/10/revision')
+        response = test_client.post('/api/bom/items/10/revision',
+                                    json={"old_disposition": "Use up", "change_reference": "ECO-012"})
         assert response.status_code == 200
         assert response.json == {"id": 11, "Part Number": "40-00127", "Revision": "B"}
-        mock_instance.add_revision.assert_called_once_with(10)
+        mock_instance.add_revision.assert_called_once_with(
+            10, old_disposition="Use up", change_reference="ECO-012")
+
+
+@patch('app.main.BaserowClient')
+def test_add_item_revision_without_disposition_is_a_400(mock_baserow_client):
+    mock_instance = mock_baserow_client.return_value
+    mock_instance.add_revision.side_effect = ValueError("old_disposition is required")
+
+    app = create_app()
+    with app.test_client() as test_client:
+        response = test_client.post('/api/bom/items/10/revision')
+        assert response.status_code == 400
+        assert "old_disposition is required" in response.json["error"]
+        mock_instance.add_revision.assert_called_once_with(
+            10, old_disposition=None, change_reference=None)
 
 @patch('app.main.BaserowClient')
 def test_get_top_level_items_api(mock_baserow_client):

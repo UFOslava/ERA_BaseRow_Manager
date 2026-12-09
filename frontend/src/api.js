@@ -345,9 +345,11 @@ export async function duplicateItem(itemId, prefix, description, options = {}) {
   return res.json();
 }
 
-export async function addItemRevision(itemId) {
+export async function addItemRevision(itemId, { oldDisposition, changeReference } = {}) {
   const res = await fetch(`${API_BASE_URL}/api/bom/items/${itemId}/revision`, {
-    method: 'POST'
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ old_disposition: oldDisposition, change_reference: changeReference })
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));

@@ -559,9 +559,18 @@ def create_app(db_path=None):
 
     @app.route('/api/bom/items/<int:item_id>/revision', methods=['POST'])
     def add_item_revision(item_id):
+        # QI-001: the old revision becomes Superseded, so the caller must say what happens to its
+        # stock (old_disposition) and why the revision exists (change_reference, after Rev.A).
+        body = request.get_json(silent=True) or {}
         try:
-            new_item = client.add_revision(item_id)
+            new_item = client.add_revision(
+                item_id,
+                old_disposition=body.get("old_disposition"),
+                change_reference=body.get("change_reference"),
+            )
             return jsonify(new_item)
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
         except Exception as e:
             logger.exception("Error adding item revision")
             return jsonify({"error": str(e)}), 500

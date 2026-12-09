@@ -512,26 +512,56 @@ describe('Item Edit Page Functionality', () => {
       expect(container.children[6].classList.contains('disabled')).toBe(false);
     });
 
-    it('calls addItemRevision and navigates to new item when + Add is clicked', async () => {
+    it('asks for disposition and change reference before creating a revision', async () => {
       const { addItemRevision } = await import('../src/api.js');
+      addItemRevision.mockClear();
       addItemRevision.mockResolvedValueOnce({ id: 99, 'Part Number': '40-00000', 'Revision': 'B' });
       const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
 
       mainModule.allItems.push({ id: 2, 'Part Number': '40-00000', 'Revision': 'A' });
-      mainModule.renderRevisionTags({ id: 2, 'Part Number': '40-00000' });
+      mainModule.renderRevisionTags({ id: 2, 'Part Number': '40-00000', 'Revision': 'A' });
 
       const container = document.getElementById('revision-tags-container');
       const addBtn = container.querySelector('.revision-tag:last-child');
       expect(addBtn.textContent).toBe('+ Add');
 
       addBtn.click();
+      const modal = document.getElementById('add-revision-modal');
+      expect(modal.style.display).toBe('flex');
+      expect(document.getElementById('add-revision-summary').textContent).toContain('40-00000 Rev.A');
 
-      // Wait for async handler
+      // Nothing is written until both answers are given.
+      document.getElementById('btn-confirm-add-revision').click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(addItemRevision).not.toHaveBeenCalled();
+      expect(document.getElementById('add-revision-error').style.display).toBe('block');
+
+      document.getElementById('add-revision-disposition').value = 'Use up';
+      document.getElementById('add-revision-change-ref').value = 'ECO-012 2026-12-09';
+      document.getElementById('btn-confirm-add-revision').click();
       await new Promise(resolve => setTimeout(resolve, 50));
 
-      expect(addItemRevision).toHaveBeenCalledWith(2);
+      expect(addItemRevision).toHaveBeenCalledWith(2, { oldDisposition: 'Use up', changeReference: 'ECO-012 2026-12-09' });
       expect(window.location.hash).toBe('#/item/99');
       confirmSpy.mockRestore();
+    });
+
+    it('keeps the dialog open and shows the server error when creation fails', async () => {
+      const { addItemRevision } = await import('../src/api.js');
+      addItemRevision.mockClear();
+      addItemRevision.mockRejectedValueOnce(new Error('change_reference is required'));
+
+      mainModule.renderRevisionTags({ id: 2, 'Part Number': '40-00000', 'Revision': 'A' });
+      document.getElementById('revision-tags-container').querySelector('.revision-tag:last-child').click();
+      document.getElementById('add-revision-disposition').value = 'Scrap';
+      document.getElementById('add-revision-change-ref').value = 'x';
+      document.getElementById('btn-confirm-add-revision').click();
+      await new Promise(resolve => setTimeout(resolve, 50));
+
+      const err = document.getElementById('add-revision-error');
+      expect(err.style.display).toBe('block');
+      expect(err.textContent).toContain('change_reference is required');
+      expect(document.getElementById('add-revision-modal').style.display).toBe('flex');
     });
   });
 
