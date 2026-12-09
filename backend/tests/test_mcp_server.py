@@ -842,11 +842,15 @@ def test_mcp_auth_middleware():
     res_query_api_key = client.get("/sse?api_key=test-secret-token")
     assert res_query_api_key.status_code == 200
 
-    # 2. Test without token (open local mode)
-    app_open = Starlette(routes=[Route("/sse", sse_endpoint)])
-    app_open.add_middleware(MCPAuthMiddleware, token="")
-    client_open = TestClient(app_open)
-    assert client_open.get("/sse").status_code == 200
+    # 2. Without a token configured the server fails closed (health stays public)
+    app_closed = Starlette(routes=[Route("/sse", sse_endpoint), Route("/health", health_endpoint)])
+    app_closed.add_middleware(MCPAuthMiddleware, token="")
+    client_closed = TestClient(app_closed)
+    assert client_closed.get("/health").status_code == 200
+    res = client_closed.get("/sse")
+    assert res.status_code == 401
+    assert res.headers["WWW-Authenticate"] == "Bearer"
+    assert client_closed.get("/sse?token=").status_code == 401
 
 
 def test_create_mcp_sse_app_with_auth(mock_client):
@@ -3786,9 +3790,27 @@ def test_access_log_redacts_url_tokens():
     assert "s3cr3t" not in record.getMessage()
 
 
-def test_open_mcp_server_logs_a_warning(caplog):
+def test_mcp_server_without_token_logs_that_it_refuses_everything(caplog):
     import logging
     from app.mcp_server import create_mcp_app
     with caplog.at_level(logging.WARNING, logger="app.mcp_server"):
         create_mcp_app(create_mcp_server(MagicMock()), auth_token="")
-    assert any("authentication is DISABLED" in r.getMessage() for r in caplog.records)
+    assert any(r.levelno == logging.CRITICAL and "refuses every request" in r.getMessage()
+               for r in caplog.records)
+
+
+def test_create_mcp_sse_app_without_token_fails_closed(mock_client):
+    from starlette.testclient import TestClient
+    from app.mcp_server import create_mcp_sse_app
+    app = create_mcp_sse_app(create_mcp_server(mock_client), host="127.0.0.1", auth_token="")
+    assert TestClient(app).get("/sse").status_code == 401
+
+
+def test_unified_mcp_app_without_token_fails_closed(mock_client):
+    from starlette.testclient import TestClient
+    from app.mcp_server import create_mcp_app
+    app = create_mcp_app(create_mcp_server(mock_client), host="127.0.0.1", auth_token="")
+    with TestClient(app) as c:
+        assert c.get("/health").status_code == 200
+        assert c.get("/sse").status_code == 401
+        assert c.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).status_code == 401

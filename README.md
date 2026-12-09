@@ -163,7 +163,7 @@ When deploying with Dockge, put the same values in the stack's `.env` pane inste
 | `BASEROW_TABLE_MANUFACTURERS` / `_SUPPLIERS` / `_CONTACTS` | Directory tables | `683` / `682` / `684` |
 | `VITE_API_URL` | Backend URL the frontend calls (baked in at build time) | `http://localhost:5000` |
 | `FRONTEND_PORT`, `BACKEND_PORT`, `MCP_PORT` | Host ports | `3000`, `5000`, `8001` |
-| `MCP_AUTH_TOKEN` | Shared MCP token. Empty means MCP is open (local development only). Kept as the `agent:legacy` admin token until every agent has its own token. | |
+| `MCP_AUTH_TOKEN` | Shared MCP token. When it is empty and no per-agent token exists, MCP refuses every request. Kept as the `agent:legacy` admin token until every agent has its own token. | |
 | `ERA_AUTH_MODE` | `on` requires Pocket ID sign-in; `off` (default) allows every request | `off` |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | Pocket ID (OpenID Connect) client | |
 | `ERA_PUBLIC_URL` | Address people open the tool at (for the sign-in redirect) | |
@@ -204,7 +204,7 @@ Sign-in is off by default. With `ERA_AUTH_MODE=on` (see [`backend/app/auth.py`](
 - `http://<host>:8001/sse`: Server-Sent Events
 - `--mcp` on the command line: stdio, for a local desktop client
 
-Clients authenticate with `Authorization: Bearer <token>`, `X-API-Key: <token>`, or `?token=<token>`, using a per-agent token or `MCP_AUTH_TOKEN`.
+Clients authenticate with `Authorization: Bearer <token>`, `X-API-Key: <token>`, or `?token=<token>`, using a per-agent token or `MCP_AUTH_TOKEN`. The server fails closed: with neither configured, every HTTP request gets 401. For local development without a token, use stdio (`--mcp`).
 
 ### Launch modes
 
