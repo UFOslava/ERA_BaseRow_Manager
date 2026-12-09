@@ -1408,3 +1408,78 @@ def test_restore_backup_upload_500_warns_and_continues(mock_schema, caplog):
         # 6. Warning logged for the 500 upload failure
         assert any("Upload failed for failing.png" in record.message and "500" in record.message for record in caplog.records)
 
+
+
+# ------------------------------------------------------------------ audit log in backups
+
+def _audit_line(change_id):
+    return json.dumps({"change_id": change_id, "tool": "update_item", "writes": []}) + "\n"
+
+
+def test_backup_includes_audit_log_snapshot(mock_schema, isolated_audit_log):
+    # Two whole entries plus a half-written third one (an append still in progress).
+    isolated_audit_log.write_text(_audit_line("c1") + _audit_line("c2") + '{"change_id": "c3", "to')
+    with tempfile.TemporaryDirectory() as tmpdir:
+        with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
+             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.fetch_all_table_rows", return_value=[{"id": 1, "Name": "x"}]):
+            manifest = create_backup(api_url="http://localhost:7070", token="t")
+
+            assert manifest["metrics"]["audit_log_included"] is True
+            assert manifest["metrics"]["audit_log_entries"] == 2
+            zip_path = os.path.join(tmpdir, manifest["filename"])
+            with zipfile.ZipFile(zip_path) as zf:
+                archived = zf.read("audit/audit_log.jsonl").decode("utf-8")
+            assert [json.loads(l)["change_id"] for l in archived.splitlines()] == ["c1", "c2"]
+
+            # The downloadable self-contained archive carries it too.
+            full_path = materialize_full_archive(manifest["backup_id"], os.path.join(tmpdir, "full.zip"))
+            with zipfile.ZipFile(full_path) as zf:
+                assert zf.read("audit/audit_log.jsonl").decode("utf-8") == archived
+
+
+def test_backup_without_audit_log(mock_schema, isolated_audit_log):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
+             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.fetch_all_table_rows", return_value=[]):
+            manifest = create_backup(api_url="http://localhost:7070", token="t")
+            assert manifest["metrics"]["audit_log_included"] is False
+            assert manifest["metrics"]["audit_log_entries"] == 0
+            with zipfile.ZipFile(os.path.join(tmpdir, manifest["filename"])) as zf:
+                assert "audit/audit_log.jsonl" not in zf.namelist()
+
+
+def test_backup_with_audit_log_disabled(mock_schema, monkeypatch):
+    monkeypatch.setenv("ERA_AUDIT_LOG", "off")
+    with tempfile.TemporaryDirectory() as tmpdir:
+        with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
+             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.fetch_all_table_rows", return_value=[]):
+            manifest = create_backup(api_url="http://localhost:7070", token="t")
+            assert manifest["metrics"]["audit_log_included"] is False
+
+
+def test_restore_keeps_live_audit_log_and_reports_archived_entries(mock_schema, isolated_audit_log):
+    live_log = _audit_line("old") + _audit_line("after_backup")
+    isolated_audit_log.write_text(live_log)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
+             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.create_backup", return_value={"backup_id": "safety"}), \
+             patch("app.backup_manager.fetch_all_table_rows", return_value=[]), \
+             patch("requests.post") as mock_post, \
+             patch("requests.delete"), \
+             patch("requests.patch"):
+            mock_post.return_value.status_code = 200
+            mock_post.return_value.json.return_value = {"id": 7}
+            with zipfile.ZipFile(os.path.join(tmpdir, "b_audit.zip"), "w") as zf:
+                zf.writestr("manifest.json", json.dumps({"backup_id": "b_audit"}))
+                zf.writestr("tables/BOM.json", json.dumps({"rows": [{"id": 1, "Part Number": "10-00001"}]}))
+                zf.writestr("audit/audit_log.jsonl", _audit_line("old"))
+
+            result = restore_backup("b_audit", "http://localhost:7070", "t")
+
+            assert result["success"] is True
+            assert result["audit_log_entries_in_backup"] == 1
+            assert isolated_audit_log.read_text() == live_log

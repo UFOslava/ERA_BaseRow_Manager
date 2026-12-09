@@ -157,6 +157,31 @@ def download_attachment(file_url: str, timeout: int = 15) -> bytes:
     return resp.content
 
 
+AUDIT_LOG_ARCHIVE_NAME = "audit/audit_log.jsonl"
+
+
+def read_audit_log_snapshot() -> tuple:
+    """
+    Snapshot of the live write audit log for a backup archive: (bytes, entry_count).
+    Returns (None, 0) when the audit log is disabled or does not exist yet. A trailing line
+    without a newline (an append still in progress) is left out so the copy holds whole entries.
+    """
+    from app.mcp_write_guard import audit_log_path
+    path = audit_log_path()
+    if not path or not os.path.exists(path):
+        return None, 0
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError as e:
+        logger.warning(f"Could not read audit log '{path}' for backup: {e}")
+        return None, 0
+    if data and not data.endswith(b"\n"):
+        data = data[: data.rfind(b"\n") + 1]
+    entry_count = sum(1 for line in data.splitlines() if line.strip())
+    return data, entry_count
+
+
 def create_backup(
     api_url: str = None,
     token: str = None,
@@ -305,6 +330,7 @@ def create_backup(
     total_rows = sum(table_row_counts.values())
     retention_tag = "52_weeks_thursday" if is_thursday else "14_days"
     total_attachment_count = len(attachments_index)
+    audit_log_bytes, audit_log_entries = read_audit_log_snapshot()
     blob_store_bytes = get_blob_store_bytes_total(backups_path)
 
     manifest = {
@@ -330,7 +356,9 @@ def create_backup(
             "attachment_new_blobs": new_blobs_count,
             "attachment_reused_blobs": reused_blobs_count,
             "blob_store_bytes_total": blob_store_bytes,
-            "storage_format": "incremental-v1"
+            "storage_format": "incremental-v1",
+            "audit_log_included": audit_log_bytes is not None,
+            "audit_log_entries": audit_log_entries
         },
         "schema_snapshot": schema.get("tables", {})
     }
@@ -344,7 +372,11 @@ def create_backup(
         # 2. Write attachments metadata index (NO bodies)
         zip_file.writestr("attachments/index.json", json.dumps(attachments_index, indent=2, ensure_ascii=False))
         
-        # 3. Write manifest.json
+        # 3. Write a snapshot of the write audit log (who changed what, for revert and forensics)
+        if audit_log_bytes is not None:
+            zip_file.writestr(AUDIT_LOG_ARCHIVE_NAME, audit_log_bytes)
+
+        # 4. Write manifest.json
         manifest_bytes = json.dumps(manifest, indent=2, ensure_ascii=False).encode("utf-8")
         zip_file.writestr("manifest.json", manifest_bytes)
 
@@ -595,6 +627,11 @@ def restore_backup(backup_id: str, api_url: str = None, token: str = None) -> di
     3. Recreates rows and cross-table link relations from the archive.
     4. Restores attachment bodies and links them to recreated rows.
     Handles both legacy full ZIPs and incremental-v1 thin ZIPs.
+
+    The live audit log is never replaced by the archived copy: it keeps the full history,
+    including writes made after the backup, and the safety backup holds a copy of it as it
+    was just before the restore. Restored rows get new Baserow row ids, so audit entries
+    recorded before a restore describe rows that no longer exist and cannot be reverted.
     """
     api_url = (api_url or os.getenv("BASEROW_API_URL", "http://localhost:7070")).rstrip("/")
     token = token or os.getenv("BASEROW_TOKEN", "")
@@ -620,6 +657,9 @@ def restore_backup(backup_id: str, api_url: str = None, token: str = None) -> di
     with zipfile.ZipFile(zip_path, "r") as zip_file:
         manifest = json.loads(zip_file.read("manifest.json").decode("utf-8"))
         is_incremental = (manifest.get("storage_format") == "incremental-v1") or ("attachments/index.json" in zip_file.namelist())
+        archived_audit_entries = None
+        if AUDIT_LOG_ARCHIVE_NAME in zip_file.namelist():
+            archived_audit_entries = sum(1 for line in zip_file.read(AUDIT_LOG_ARCHIVE_NAME).splitlines() if line.strip())
         logger.info(f"Restoring backup {clean_id} (storage_format={'incremental-v1' if is_incremental else 'legacy'})...")
 
         attachments_index = []
@@ -884,7 +924,8 @@ def restore_backup(backup_id: str, api_url: str = None, token: str = None) -> di
             "safety_backup": safety_manifest,
             "restored_counts": restored_counts,
             "attachments_restored": attachments_restored,
-            "attachments_by_table": attachments_by_table
+            "attachments_by_table": attachments_by_table,
+            "audit_log_entries_in_backup": archived_audit_entries
         }
 
 
