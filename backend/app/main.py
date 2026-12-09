@@ -2,25 +2,77 @@ import logging
 import io
 import requests
 import os
-from flask import Flask, jsonify, request, send_file
+from flask import Flask, Response, g, jsonify, request, send_file
 from flask_cors import CORS
-from app.baserow_client import BaserowClient
+from app.baserow_client import BaserowClient, row_cache_scope
+from app import mcp_write_guard
+from app import auth
+from app.mcp_write_guard import GuardedClient
 from app.baserow_init import (
     get_auth_status_summary,
     discover_baserow_schema,
     save_auth_configuration,
     combine_url_and_port,
+    resolve_baserow_secrets,
     parse_url_and_port
 )
 from app.logger import setup_logging, get_log_level, set_log_level, get_active_log_info
 
 logger = logging.getLogger(__name__)
 
+
+class RowCacheMiddleware:
+    """
+    Runs each request in one row-cache scope, so a Baserow table is fetched at most once per
+    request until the request writes. Background threads started by a request (the problem
+    scanner) and streamed response bodies run outside the scope and read live data.
+    """
+
+    def __init__(self, wsgi_app):
+        self.wsgi_app = wsgi_app
+
+    def __call__(self, environ, start_response):
+        with row_cache_scope():
+            return self.wsgi_app(environ, start_response)
+
+
+_AUDITED_METHODS = ("POST", "PUT", "PATCH", "DELETE")
+
+# POST routes that only read or test, and so are not audit-logged.
+_NOT_AUDITED = {
+    ("POST", "/api/auth/test"),
+    ("POST", "/api/bom/scan/rescan"),
+    ("POST", "/api/bom/items/<int:item_id>/instruction-sets/<int:set_index>/export-wi"),
+}
+
+
+def _audit_args():
+    """The request's arguments for its audit entry: URL parameters, query, JSON body, file names."""
+    args = dict(request.view_args or {})
+    if request.args:
+        args["query"] = request.args.to_dict()
+    body = request.get_json(silent=True)
+    if body is not None:
+        args["body"] = body
+    elif request.form:
+        args["form"] = request.form.to_dict()
+    if request.files:
+        args["files"] = [f.filename for f in request.files.values()]
+    return args
+
+
 def create_app(db_path=None):
     setup_logging()
     logger.info("Starting up Flask application")
     app = Flask(__name__)
-    CORS(app, expose_headers=["Content-Disposition"])
+    auth_config = auth.AuthConfig.from_env()
+    if auth_config.enabled:
+        # Behind the HTTPS front door the UI and the API share one origin; no other site may call in.
+        CORS(app, origins=[auth_config.public_url], expose_headers=["Content-Disposition"])
+    else:
+        CORS(app, expose_headers=["Content-Disposition"])
+    # Sign-in and the per-request role check run before anything else (including the audit scope).
+    auth.init_app(app, config=auth_config)
 
     @app.after_request
     def add_header(response):
@@ -29,7 +81,37 @@ def create_app(db_path=None):
         response.headers["Expires"] = "0"
         return response
 
-    client = BaserowClient()
+    # Web UI writes go through the same guard as MCP writes, so each one lands in the audit log
+    # (via="ui") with a change_id, its before/after values and the signed-in user.
+    raw_client = BaserowClient()
+    client = GuardedClient(raw_client)
+
+    @app.before_request
+    def open_ui_audit_scope():
+        if request.method not in _AUDITED_METHODS or not request.path.startswith("/api/"):
+            return None
+        rule = request.url_rule.rule if request.url_rule is not None else request.path
+        if (request.method, rule) in _NOT_AUDITED:
+            return None
+        g.ui_audit_token = mcp_write_guard.start_ui_scope(f"{request.method} {rule}", _audit_args())
+        return None
+
+    @app.after_request
+    def close_ui_audit_scope(response):
+        token = g.pop("ui_audit_token", None)
+        if token is not None:
+            change_id = mcp_write_guard.finish_ui_scope(token, response.status_code,
+                                                        user=auth.current_principal().label)
+            if change_id:
+                response.headers["X-ERA-Change-Id"] = change_id
+        return response
+
+    @app.teardown_request
+    def drop_ui_audit_scope(exc):
+        # Only reached with a token left when the view raised and after_request did not run.
+        token = g.pop("ui_audit_token", None)
+        if token is not None:
+            mcp_write_guard.finish_ui_scope(token, 500, user=auth.current_principal().label)
 
     def is_auth_configured():
         return bool(client.token and str(client.token).strip() and client.table_bom)
@@ -551,7 +633,7 @@ def create_app(db_path=None):
             success = client.scanner.save_definitions(data)
             if success:
                 client.scanner.reset()
-                client.scanner.start_scan(client)
+                client.scanner.start_scan(raw_client)
                 return jsonify({"status": "success", "definitions": client.scanner.load_definitions()})
             else:
                 return jsonify({"error": "Failed to save problem definitions"}), 500
@@ -562,7 +644,7 @@ def create_app(db_path=None):
     def get_definition_count(definition_id):
         try:
             if client.scanner.status == "pending":
-                client.scanner.start_scan(client)
+                client.scanner.start_scan(raw_client)
             count, status = client.scanner.get_problem_count(definition_id)
             if status == "not_found":
                 return jsonify({"id": definition_id, "count": None, "status": "unsaved"}), 404
@@ -574,7 +656,7 @@ def create_app(db_path=None):
     def trigger_rescan():
         try:
             client.scanner.reset()
-            client.scanner.start_scan(client)
+            client.scanner.start_scan(raw_client)
             return jsonify({"status": "running"})
         except Exception as e:
             return jsonify({"error": str(e)}), 500
@@ -914,19 +996,16 @@ def create_app(db_path=None):
             data = request.json or {}
             host = data.get("host", "http://localhost")
             port = data.get("port", "")
-            token_in = (data.get("token") or "").strip()
-            token = os.getenv("BASEROW_TOKEN", "") if (not token_in or "•" in token_in) else token_in
-
-            email_in = data.get("admin_email")
-            admin_email = os.getenv("BASEROW_ADMIN_EMAIL", "") if (email_in is None or "•" in str(email_in)) else str(email_in).strip()
-
-            pw_in = data.get("admin_password")
-            admin_password = os.getenv("BASEROW_ADMIN_PASSWORD", "") if (pw_in is None or "•" in str(pw_in) or pw_in == "") else str(pw_in)
-
             database_id = data.get("database_id")
             table_overrides = data.get("table_ids") or {}
 
             api_url = combine_url_and_port(host, port)
+            # Stored secrets go only to the configured Baserow host, never to a host named in the request.
+            token, admin_email, admin_password, secret_error = resolve_baserow_secrets(
+                api_url, data.get("token"), data.get("admin_email"), data.get("admin_password")
+            )
+            if secret_error:
+                return jsonify({"error": secret_error}), 400
             result = discover_baserow_schema(
                 api_url=api_url,
                 token=token,
@@ -1158,6 +1237,8 @@ def create_app(db_path=None):
             res = restore_backup(backup_id)
             client.reload_config()
             return jsonify(res)
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
         except Exception as e:
             logger.exception("Error restoring backup")
             return jsonify({"error": str(e)}), 500
@@ -1165,24 +1246,40 @@ def create_app(db_path=None):
     @app.route('/api/backup/download/<backup_id>', methods=['GET'])
     def download_backup_zip(backup_id):
         try:
-            from app.backup_manager import get_backups_dir, materialize_full_archive
-            from flask import after_this_request
-            zip_path = os.path.join(get_backups_dir(), f"{backup_id}.zip")
+            from app.backup_manager import backup_zip_path, materialize_full_archive
+            try:
+                zip_path = backup_zip_path(backup_id)
+            except ValueError as e:
+                return jsonify({"error": str(e)}), 400
             if not os.path.exists(zip_path):
                 return jsonify({"error": "Backup file not found"}), 404
             materialized_path = materialize_full_archive(backup_id)
-            # materialize_full_archive writes a temp file for incremental archives (legacy returns the
-            # source path unchanged). send_file opens the file eagerly, so unlinking it after the
-            # response is finalized keeps the download intact without leaking an ~800 MB temp zip.
-            if os.path.abspath(materialized_path) != os.path.abspath(zip_path):
-                @after_this_request
-                def _cleanup_materialized(response):
+            if os.path.abspath(materialized_path) == os.path.abspath(zip_path):
+                return send_file(materialized_path, as_attachment=True, download_name=f"{backup_id}.zip")
+            # materialize_full_archive wrote a temp file (incremental archive). Stream it and delete it
+            # once the body is sent or the client disconnects. send_file cannot do this: its
+            # passthrough response skips close callbacks, and Windows cannot unlink an open file.
+            def _stream_then_delete():
+                try:
+                    with open(materialized_path, "rb") as f:
+                        while True:
+                            chunk = f.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            yield chunk
+                finally:
                     try:
                         os.remove(materialized_path)
                     except OSError:
                         pass
-                    return response
-            return send_file(materialized_path, as_attachment=True, download_name=f"{backup_id}.zip")
+            return Response(
+                _stream_then_delete(),
+                mimetype="application/zip",
+                headers={
+                    "Content-Disposition": f"attachment; filename={backup_id}.zip",
+                    "Content-Length": str(os.path.getsize(materialized_path)),
+                },
+            )
         except Exception as e:
             logger.exception("Error downloading backup")
             return jsonify({"error": str(e)}), 500
@@ -1195,6 +1292,8 @@ def create_app(db_path=None):
             if success:
                 return jsonify({"status": "success", "backup_id": backup_id})
             return jsonify({"error": "Backup not found"}), 404
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
         except Exception as e:
             logger.exception("Error deleting backup")
             return jsonify({"error": str(e)}), 500
@@ -1227,4 +1326,5 @@ def create_app(db_path=None):
     except Exception as e:
         logger.warning(f"Could not start backup scheduler daemon: {e}")
 
+    app.wsgi_app = RowCacheMiddleware(app.wsgi_app)
     return app

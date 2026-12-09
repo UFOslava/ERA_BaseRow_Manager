@@ -1,3 +1,4 @@
+import { escapeHtml } from './escape.js';
 import {
   fetchManufacturers,
   fetchManufacturer,
@@ -442,7 +443,7 @@ function renderManufacturersList(filterQuery = '') {
   if (filtered.length === 0) {
     mfgListContainer.innerHTML = `
       <div class="empty-selection-state" style="padding: 2rem 1rem;">
-        <p style="font-size: 0.85rem;">No manufacturers found${query ? ` matching "${query}"` : ''}.</p>
+        <p style="font-size: 0.85rem;">No manufacturers found${query ? ` matching "${escapeHtml(query)}"` : ''}.</p>
       </div>
     `;
     return;
@@ -1530,15 +1531,6 @@ function showToast(message, type = 'info') {
   }, 3500);
 }
 
-function escapeHtml(text) {
-  if (text === null || text === undefined) return '';
-  return String(text)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;');
-}
 
 // Auto-run if running in browser
 if (typeof window !== 'undefined' && document.getElementById('mfg-list-container')) {

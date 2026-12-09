@@ -1,3 +1,4 @@
+import { escapeHtml } from './escape.js';
 import {
   fetchRules, saveRules, fetchProblemDefinitions, saveProblemDefinitions, getHealth,
   fetchProblemDefinitionCount, triggerRescan, fetchScanStatus, fetchLogsConfig,
@@ -1254,7 +1255,7 @@ function showToast(message, type = 'success', progress = null) {
   
   toast.innerHTML = `
     <span class="toast-icon">${iconHtml}</span>
-    <span class="toast-text">${message}</span>
+    <span class="toast-text">${escapeHtml(message)}</span>
     ${progressBarHtml}
   `;
   toastContainer.appendChild(toast);
@@ -1413,14 +1414,6 @@ function formatLogLines(text) {
   }).join('');
 }
 
-function escapeHtml(text) {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
-}
 
 function renderTemplatesEditor() {
   const container = document.getElementById('templates-editor-container');
@@ -1674,16 +1667,16 @@ function renderWiTemplates() {
     
     card.innerHTML = `
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-        <h4 style="margin:0;">${t.Name}</h4>
+        <h4 style="margin:0;">${escapeHtml(t.Name)}</h4>
         <span style="background: ${badgeColor}; color: white; padding: 3px 8px; border-radius: 12px; font-size: 0.8em;">${badgeText}</span>
       </div>
-      <p style="font-size: 0.9em; color: var(--text-secondary); margin-bottom: 5px;">File: ${t.Filename}</p>
+      <p style="font-size: 0.9em; color: var(--text-secondary); margin-bottom: 5px;">File: ${escapeHtml(t.Filename)}</p>
       <div style="margin-bottom: 10px; font-size: 0.85em;">
-        <strong>Found Tokens:</strong> ${tokensFound.map(x => `<span style="background:var(--bg-tertiary); padding: 2px 5px; border-radius:3px; margin: 2px; display:inline-block;">${x}</span>`).join('')}
+        <strong>Found Tokens:</strong> ${tokensFound.map(x => `<span style="background:var(--bg-tertiary); padding: 2px 5px; border-radius:3px; margin: 2px; display:inline-block;">${escapeHtml(x)}</span>`).join('')}
       </div>
       ${tokensInvalid.length > 0 ? `
       <div style="margin-bottom: 10px; font-size: 0.85em; color: #ff9900;">
-        <strong>Unrecognized Tokens (Ignored on Export):</strong> ${tokensInvalid.map(x => `<span style="background:rgba(255,150,0,0.1); padding: 2px 5px; border-radius:3px; margin: 2px; display:inline-block;">${x}</span>`).join('')}
+        <strong>Unrecognized Tokens (Ignored on Export):</strong> ${tokensInvalid.map(x => `<span style="background:rgba(255,150,0,0.1); padding: 2px 5px; border-radius:3px; margin: 2px; display:inline-block;">${escapeHtml(x)}</span>`).join('')}
       </div>` : ''}
       <div style="display: flex; gap: 10px; margin-top: 15px;">
         <label class="btn btn-sm" style="cursor: pointer;">
@@ -1878,7 +1871,7 @@ async function loadAuthConfig() {
     await loadBackupsList();
   } catch (err) {
     if (container) {
-      container.innerHTML = `<div class="auth-pill pill-danger" style="padding: 1rem; text-align: center;">Failed to load Baserow schema configuration: ${err.message}</div>`;
+      container.innerHTML = `<div class="auth-pill pill-danger" style="padding: 1rem; text-align: center;">Failed to load Baserow schema configuration: ${escapeHtml(err.message)}</div>`;
     }
   }
 }
@@ -1912,7 +1905,7 @@ function updateAuthStatusUI(config) {
     if (config.has_token && config.token_valid) {
       tokenStatusMsg.innerHTML = '<span style="color: #4ade80;"><i class="fa-solid fa-check"></i> Stored API token is verified with database row access.</span>';
     } else if (config.has_token && !config.token_valid) {
-      tokenStatusMsg.innerHTML = `<span style="color: #f87171;"><i class="fa-solid fa-xmark"></i> ${config.token_warning || 'Token validation failed.'}</span>`;
+      tokenStatusMsg.innerHTML = `<span style="color: #f87171;"><i class="fa-solid fa-xmark"></i> ${escapeHtml(config.token_warning || 'Token validation failed.')}</span>`;
     } else {
       tokenStatusMsg.innerHTML = '<span style="color: var(--text-secondary);">No API token stored. Enter token above and click Save.</span>';
     }
@@ -1942,7 +1935,7 @@ function updateAuthStatusUI(config) {
     if (config.jwt_provided && config.jwt_valid) {
       jwtStatusMsg.innerHTML = '<span style="color: #4ade80;"><i class="fa-solid fa-check"></i> Admin credentials verified for automated schema discovery & sync.</span>';
     } else if (config.jwt_provided && !config.jwt_valid) {
-      jwtStatusMsg.innerHTML = `<span style="color: #f87171;"><i class="fa-solid fa-xmark"></i> ${config.jwt_message || 'Admin authentication failed.'}</span>`;
+      jwtStatusMsg.innerHTML = `<span style="color: #f87171;"><i class="fa-solid fa-xmark"></i> ${escapeHtml(config.jwt_message || 'Admin authentication failed.')}</span>`;
     } else {
       jwtStatusMsg.innerHTML = '<span style="color: var(--text-secondary);">Optional credentials for automated schema creation and table discovery.</span>';
     }
@@ -1982,13 +1975,13 @@ function renderAuthTables(tables) {
         <div style="font-size: 0.75rem; text-transform: uppercase; color: var(--text-secondary); font-weight: 600; margin-top: 0.5rem; margin-bottom: 0.25rem;">Required Fields:</div>
         <div class="auth-fields-grid">
           ${tableData.fields.map(f => `
-            <div class="auth-field-badge ${f.found ? 'found' : 'missing'}" title="${f.found ? `Field verified in Baserow (ID: ${f.id || 'N/A'}, Type: ${f.type})` : 'Field not found in table'}">
+            <div class="auth-field-badge ${f.found ? 'found' : 'missing'}" title="${f.found ? `Field verified in Baserow (ID: ${escapeHtml(f.id || 'N/A')}, Type: ${escapeHtml(f.type)})` : 'Field not found in table'}">
               <div style="display: flex; align-items: center; gap: 0.35rem; min-width: 0;">
                 <i class="fa-solid ${f.found ? 'fa-check' : 'fa-xmark'}" style="color: ${f.found ? '#4ade80' : '#f87171'}; font-size: 0.75rem;"></i>
-                <span class="auth-field-name">${f.actual_name || f.name}</span>
+                <span class="auth-field-name">${escapeHtml(f.actual_name || f.name)}</span>
                 ${f.primary ? '<span style="font-size: 0.65rem; background: var(--bg-tertiary, #374151); color: var(--text-secondary); padding: 1px 4px; border-radius: 3px; margin-left: 2px;">Primary</span>' : ''}
               </div>
-              <span class="auth-field-type">${f.id ? `ID ${f.id}` : f.type}</span>
+              <span class="auth-field-type">${escapeHtml(f.id ? `ID ${f.id}` : f.type)}</span>
             </div>
           `).join('')}
         </div>
@@ -1999,11 +1992,11 @@ function renderAuthTables(tables) {
       <div class="auth-table-header">
         <div class="auth-table-title">
           <i class="fa-solid ${tableData.found ? 'fa-table' : 'fa-table-cells'}"></i>
-          <span>${tableName}</span>
-          <span style="font-family: monospace; font-size: 0.75rem; color: var(--text-secondary); font-weight: normal; margin-left: 0.5rem;">(${tableData.env_var})</span>
+          <span>${escapeHtml(tableName)}</span>
+          <span style="font-family: monospace; font-size: 0.75rem; color: var(--text-secondary); font-weight: normal; margin-left: 0.5rem;">(${escapeHtml(tableData.env_var)})</span>
         </div>
         <div style="display: flex; align-items: center; gap: 0.5rem;">
-          <span class="auth-pill pill-neutral">${tableIdText}</span>
+          <span class="auth-pill pill-neutral">${escapeHtml(tableIdText)}</span>
           <span class="auth-pill ${statusPillClass}"><i class="fa-solid ${statusPillIcon}"></i> ${statusPillLabel}</span>
         </div>
       </div>
@@ -2096,7 +2089,7 @@ async function loadBackupsList() {
     const backups = await fetchBackupsList();
     renderBackupsList(backups);
   } catch (err) {
-    container.innerHTML = `<div class="auth-pill pill-danger" style="padding: 0.75rem; text-align: center;">Failed to load backups: ${err.message}</div>`;
+    container.innerHTML = `<div class="auth-pill pill-danger" style="padding: 0.75rem; text-align: center;">Failed to load backups: ${escapeHtml(err.message)}</div>`;
   }
 }
 
@@ -2140,7 +2133,7 @@ function renderBackupsList(backups) {
     card.innerHTML = `
       <div class="backup-info-main">
         <div class="backup-timestamp-row">
-          <span class="backup-timestamp-text"><i class="fa-solid fa-file-zipper" style="color: var(--color-gold-bright); margin-right: 0.35rem;"></i>${dateStr}</span>
+          <span class="backup-timestamp-text"><i class="fa-solid fa-file-zipper" style="color: var(--color-gold-bright); margin-right: 0.35rem;"></i>${escapeHtml(dateStr)}</span>
           ${retentionBadge}
         </div>
         <div class="backup-metrics-row">
@@ -2152,9 +2145,9 @@ function renderBackupsList(backups) {
         </div>
       </div>
       <div class="backup-actions-group">
-        <button class="btn btn-secondary btn-backup-action btn-restore-action" data-id="${b.backup_id}" title="Restore this backup to Baserow"><i class="fa-solid fa-rotate-left"></i> Restore</button>
-        <a href="/api/backup/download/${b.backup_id}" class="btn btn-secondary btn-backup-action" download title="Download ZIP Archive"><i class="fa-solid fa-download"></i> Download</a>
-        <button class="btn btn-danger btn-backup-action btn-delete-action" data-id="${b.backup_id}" title="Delete Backup Archive"><i class="fa-solid fa-trash-can"></i></button>
+        <button class="btn btn-secondary btn-backup-action btn-restore-action" data-id="${escapeHtml(b.backup_id)}" title="Restore this backup to Baserow"><i class="fa-solid fa-rotate-left"></i> Restore</button>
+        <a href="/api/backup/download/${encodeURIComponent(b.backup_id)}" class="btn btn-secondary btn-backup-action" download title="Download ZIP Archive"><i class="fa-solid fa-download"></i> Download</a>
+        <button class="btn btn-danger btn-backup-action btn-delete-action" data-id="${escapeHtml(b.backup_id)}" title="Delete Backup Archive"><i class="fa-solid fa-trash-can"></i></button>
       </div>
     `;
 

@@ -633,9 +633,10 @@ def test_get_next_revision_str():
     assert get_next_revision_str("123") == "A"
 
 
+@patch('app.baserow_client.requests.patch')
 @patch('app.baserow_client.requests.post')
 @patch('app.baserow_client.requests.get')
-def test_add_revision_client(mock_get, mock_post):
+def test_add_revision_client(mock_get, mock_post, mock_patch):
     from app.baserow_client import BaserowClient
 
     # 1. GET src_item (10)
@@ -685,7 +686,10 @@ def test_add_revision_client(mock_get, mock_post):
 
     mock_post.side_effect = [mock_post_create_item, mock_post_create_assembly]
 
+    mock_patch.return_value = MagicMock(status_code=200)
+
     client = BaserowClient()
+    client.states_map = {"Engineerig Use": {"id": 2}, "EOL": {"id": 5}}
     new_item = client.add_revision(10)
 
     assert new_item["id"] == 11
@@ -711,6 +715,13 @@ def test_add_revision_client(mock_get, mock_post):
     assert assembly_payload["Contains"] == [50]
     assert assembly_payload["Amount of Times"] == 2
     assert assembly_payload["PCB Symbol"] == "C1"
+
+    # PATCHes: the parent edge 102 moves to the new revision, then the old revision is retired.
+    patches = [(c.args[0], c.kwargs.get("json")) for c in mock_patch.call_args_list]
+    assert patches == [
+        (f"{client.api_url}/api/database/rows/table/{client.table_assembly}/102/?user_field_names=true", {"Contains": [11]}),
+        (f"{client.api_url}/api/database/rows/table/{client.table_bom}/10/?user_field_names=true", {"State": [5]}),
+    ]
 
 
 import requests
@@ -1421,3 +1432,37 @@ def test_format_relation_amount():
 
 
 
+
+
+def test_link_and_edge_helpers():
+    from app.baserow_client import link_id, link_ids, edge_quantity, edge_uom, build_children_map
+    assert link_id([{"id": 7, "value": "x"}, {"id": 8}]) == 7
+    assert link_id({"id": 3}) == 3
+    assert link_id("12") == 12
+    assert link_id([]) is None and link_id(None) is None and link_id("abc") is None
+    assert link_ids([{"id": 7}, {"id": 8}, 9, None]) == [7, 8, 9]
+    assert link_ids({"id": 5}) == [5] and link_ids(None) == []
+
+    assert edge_quantity({"Amount of Times": "4"}) == 4
+    assert isinstance(edge_quantity({"Amount of Times": "4.00"}), int)
+    assert edge_quantity({"Amount of Times": 2.5}) == 2.5
+    assert edge_quantity({"Amount of Times": ""}) == 1
+    assert edge_quantity({"Quantity": 9}) == 1  # not an Assembly table field
+    assert edge_quantity({"Amount of Times": "n/a"}, default=0) == 0
+
+    assert edge_uom({"Measurement UoM": [{"id": 4, "value": "Millimeter"}]}) == (4, "Millimeter")
+    assert edge_uom({}) == (None, "")
+
+    rows = [
+        {"id": 1, "Item": [{"id": 10}], "Contains": [{"id": 20}], "Amount of Times": "2",
+         "Measurement": 100, "PCB Symbol": "R1", "Measurement UoM": [{"id": 4, "value": "Millimeter"}]},
+        {"id": 2, "Item": [{"id": 10}], "Contains": [{"id": 30}]},
+        {"id": 3, "Item": [], "Contains": [{"id": 30}]},
+    ]
+    assert build_children_map(rows) == {10: [
+        {"child_id": 20, "quantity": 2, "edge_id": 1},
+        {"child_id": 30, "quantity": 1, "edge_id": 2},
+    ]}
+    detailed = build_children_map(rows, detail=True)[10][0]
+    assert detailed["length"] == 100 and detailed["pcb_symbol"] == "R1"
+    assert (detailed["uom_id"], detailed["uom_val"]) == (4, "Millimeter")

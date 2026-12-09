@@ -662,6 +662,48 @@ def get_auth_status_summary():
     }
 
 
+def _same_baserow_host(api_url: str) -> bool:
+    """True when api_url is the Baserow server the backend is configured for."""
+    configured = os.getenv("BASEROW_API_URL", "")
+    if not configured:
+        return False
+    return combine_url_and_port(api_url).lower() == combine_url_and_port(configured).lower()
+
+
+def resolve_baserow_secrets(api_url, token_input, admin_email_input, admin_password_input):
+    """
+    Decide which Baserow credentials to use for a test or save request.
+
+    A blank or masked (contains "•") field means "keep the stored value". Stored values are only
+    reused for the configured Baserow host and are never sent to another host, so a request that
+    names a new host must carry its own token (and admin credentials, if they are wanted).
+
+    Returns (token, admin_email, admin_password, error); error is None on success.
+    """
+    token_in = (token_input or "").strip()
+    keep_token = not token_in or "•" in token_in
+    keep_email = admin_email_input is None or "•" in str(admin_email_input)
+    keep_pw = admin_password_input is None or admin_password_input == "" or "•" in str(admin_password_input)
+
+    same_host = _same_baserow_host(api_url)
+    if keep_token and not same_host:
+        return None, None, None, (
+            "Enter the Baserow token for this host. Stored credentials are only used with the "
+            "configured Baserow server and are never sent to a different host."
+        )
+
+    token = os.getenv("BASEROW_TOKEN", "") if keep_token else token_in
+    if keep_email:
+        admin_email = os.getenv("BASEROW_ADMIN_EMAIL", "") if same_host else ""
+    else:
+        admin_email = str(admin_email_input).strip()
+    if keep_pw:
+        admin_password = os.getenv("BASEROW_ADMIN_PASSWORD", "") if same_host else ""
+    else:
+        admin_password = str(admin_password_input)
+    return token, admin_email, admin_password, None
+
+
 def save_auth_configuration(payload: dict):
     """
     Validates, discovers schema, writes to .env, and updates runtime environment.
@@ -677,26 +719,12 @@ def save_auth_configuration(payload: dict):
 
     api_url = combine_url_and_port(host, port)
 
-    # 1. Resolve token: keep existing if untouched/masked
-    existing_token = os.getenv("BASEROW_TOKEN", "")
-    if not token_input or "•" in token_input:
-        token = existing_token
-    else:
-        token = token_input
-
-    # 2. Resolve admin email & password: keep existing if untouched/masked
-    existing_email = os.getenv("BASEROW_ADMIN_EMAIL", "")
-    existing_pw = os.getenv("BASEROW_ADMIN_PASSWORD", "")
-
-    if admin_email_input is None or "•" in str(admin_email_input):
-        admin_email = existing_email
-    else:
-        admin_email = str(admin_email_input).strip()
-
-    if admin_password_input is None or "•" in str(admin_password_input) or admin_password_input == "":
-        admin_password = existing_pw
-    else:
-        admin_password = str(admin_password_input)
+    # Keep stored secrets only for the configured host; a new host needs its own token.
+    token, admin_email, admin_password, secret_error = resolve_baserow_secrets(
+        api_url, token_input, admin_email_input, admin_password_input
+    )
+    if secret_error:
+        return {"success": False, "error": secret_error}
 
     # Perform discovery
     schema_report = discover_baserow_schema(
@@ -772,9 +800,11 @@ def update_env_files(key_values: dict):
         if keys_remaining:
             if updated_lines and not updated_lines[-1].endswith("\n"):
                 updated_lines.append("\n")
-            if updated_lines and updated_lines[-1].strip() != "":
-                updated_lines.append("\n")
-            updated_lines.append("# Discovered Baserow Table IDs\n")
+            header = "# Discovered Baserow Table IDs\n"
+            if header not in updated_lines:
+                if updated_lines and updated_lines[-1].strip() != "":
+                    updated_lines.append("\n")
+                updated_lines.append(header)
             for k, v in keys_remaining.items():
                 updated_lines.append(f"{k}={v}\n")
 

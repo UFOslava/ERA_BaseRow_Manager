@@ -1,5 +1,8 @@
 import os
 import io
+import copy
+import contextlib
+import contextvars
 import requests
 import threading
 import time
@@ -12,6 +15,111 @@ from PIL import Image as PILImage
 
 load_dotenv()
 logger = logging.getLogger(__name__)
+
+
+class _RowCache:
+    """Full-table reads shared by the threads of one unit of work (e.g. one MCP tool call)."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.rows = {}
+
+
+_row_cache: contextvars.ContextVar = contextvars.ContextVar("era_row_cache", default=None)
+
+
+@contextlib.contextmanager
+def row_cache_scope():
+    """
+    Cache _get_all_rows results until the scope ends or any write request is sent.
+    Nested scopes reuse the outer cache. Worker threads started through _submit share it.
+    """
+    if _row_cache.get() is not None:
+        yield
+        return
+    token = _row_cache.set(_RowCache())
+    try:
+        yield
+    finally:
+        _row_cache.reset(token)
+
+
+def _submit(executor, fn, *args, **kwargs):
+    """executor.submit that carries the caller's context (and so its row cache) into the worker."""
+    return executor.submit(contextvars.copy_context().run, fn, *args, **kwargs)
+
+
+def link_id(link_val):
+    """First row ID of a Baserow link_row value (list of {id, value}, a single row dict, or a bare id)."""
+    if isinstance(link_val, list):
+        if not link_val:
+            return None
+        link_val = link_val[0]
+    if isinstance(link_val, dict):
+        return link_val.get("id")
+    if link_val is None or link_val == "":
+        return None
+    try:
+        return int(link_val)
+    except (ValueError, TypeError):
+        return None
+
+
+def link_ids(link_val):
+    """Every row ID of a Baserow link_row value."""
+    if isinstance(link_val, list):
+        out = []
+        for entry in link_val:
+            rid = link_id(entry)
+            if rid is not None:
+                out.append(rid)
+        return out
+    single = link_id(link_val)
+    return [single] if single is not None else []
+
+
+def edge_quantity(edge, default=1):
+    """An assembly edge's 'Amount of Times' as int when whole, else float; default when blank or invalid."""
+    raw = edge.get("Amount of Times")
+    if raw is None or raw == "":
+        return default
+    try:
+        val = float(raw)
+    except (ValueError, TypeError):
+        return default
+    return int(val) if val.is_integer() else val
+
+
+def edge_uom(edge):
+    """(uom_id, uom_name) of an edge's 'Measurement UoM' link, or (None, "")."""
+    uom_raw = edge.get("Measurement UoM") or []
+    if isinstance(uom_raw, list) and uom_raw and isinstance(uom_raw[0], dict):
+        return uom_raw[0].get("id"), uom_raw[0].get("value") or ""
+    return None, ""
+
+
+def build_children_map(assembly_rows, detail=False):
+    """
+    parent_id -> [{"child_id", "quantity", "edge_id"}] for every assembly edge, in row order.
+    With detail=True each entry also carries length, pcb_symbol, uom_id and uom_val.
+    """
+    children = {}
+    for edge in assembly_rows:
+        pid = link_id(edge.get("Item"))
+        cid = link_id(edge.get("Contains"))
+        if not pid or not cid:
+            continue
+        entry = {"child_id": cid, "quantity": edge_quantity(edge), "edge_id": edge.get("id")}
+        if detail:
+            uom_id, uom_val = edge_uom(edge)
+            entry.update({
+                "length": edge.get("Measurement"),
+                "pcb_symbol": edge.get("PCB Symbol"),
+                "uom_id": uom_id,
+                "uom_val": uom_val,
+            })
+        children.setdefault(pid, []).append(entry)
+    return children
 
 def normalize_uploaded_file(filename, content, content_type):
     """
@@ -49,12 +157,7 @@ def normalize_uploaded_file(filename, content, content_type):
         return filename, content, content_type
 
 def _extract_lifecycle_state(item: dict) -> str:
-    state_val = (
-        item.get("Item Lifecycle State")
-        or item.get("Lifecycle State")
-        or item.get("State")
-        or item.get("Item State")
-    )
+    state_val = item.get("State")
     if isinstance(state_val, list) and len(state_val) > 0:
         first = state_val[0]
         return first.get("value", "") if isinstance(first, dict) else str(first or "")
@@ -247,7 +350,7 @@ class ProblemScanner:
                 with open(self.definitions_path, "r", encoding="utf-8") as f:
                     return json.load(f)
         except Exception as e:
-            print(f"Error loading problem definitions: {e}")
+            logger.error(f"Error loading problem definitions: {e}", exc_info=True)
         return []
 
     def save_definitions(self, definitions):
@@ -256,7 +359,7 @@ class ProblemScanner:
                 json.dump(definitions, f, indent=2)
             return True
         except Exception as e:
-            print(f"Error saving problem definitions: {e}")
+            logger.error(f"Error saving problem definitions: {e}", exc_info=True)
             return False
 
     def start_scan(self, client):
@@ -285,41 +388,18 @@ class ProblemScanner:
                 parent_to_children = {}
                 edge_to_child = {}
                 for edge in assembly_rows:
-                    child_link = edge.get("Contains")
-                    parent_link = edge.get("Item")
-                    cid = None
-                    pid_val = None
-                    if child_link:
-                        if isinstance(child_link, list) and len(child_link) > 0:
-                            c = child_link[0]
-                            cid = c["id"] if isinstance(c, dict) else c
-                        elif isinstance(child_link, dict):
-                            cid = child_link["id"]
-                        elif isinstance(child_link, (int, str)):
-                            cid = child_link
-                        if cid:
-                            child_ids.add(cid)
-                    if parent_link:
-                        if isinstance(parent_link, list) and len(parent_link) > 0:
-                            p = parent_link[0]
-                            pid_val = p["id"] if isinstance(p, dict) else p
-                        elif isinstance(parent_link, dict):
-                            pid_val = parent_link["id"]
-                        elif isinstance(parent_link, (int, str)):
-                            pid_val = parent_link
-                        if pid_val:
-                            parent_ids.add(pid_val)
+                    cid = link_id(edge.get("Contains"))
+                    pid_val = link_id(edge.get("Item"))
+                    if cid:
+                        child_ids.add(cid)
+                    if pid_val:
+                        parent_ids.add(pid_val)
                     if edge.get("id") is not None and cid is not None:
-                        try:
-                            edge_to_child[int(edge["id"])] = int(cid)
-                        except (ValueError, TypeError):
-                            pass
+                        edge_to_child[int(edge["id"])] = cid
                     if pid_val and cid:
-                        q = edge.get("Amount of Times")
-                        qty = int(q) if (q is not None and q != "") else 1
-                        if pid_val not in parent_to_children:
-                            parent_to_children[pid_val] = []
-                        parent_to_children[pid_val].append({"child_id": cid, "quantity": qty, "edge_id": edge.get("id")})
+                        parent_to_children.setdefault(pid_val, []).append(
+                            {"child_id": cid, "quantity": edge_quantity(edge), "edge_id": edge.get("id")}
+                        )
 
                 # Pre-compute current revision by Part Number
                 pn_to_rows = defaultdict(list)
@@ -578,7 +658,7 @@ class ProblemScanner:
                     self.problems = new_problems
                     self.status = "completed"
             except Exception as e:
-                print(f"Error during scan: {e}")
+                logger.error(f"Error during problem scan: {e}", exc_info=True)
                 with self._lock:
                     self.status = "failed"
                     
@@ -673,14 +753,22 @@ def parse_toll_map(toll_map_str):
                 result.append({"edge_id": edge_id, "item_id": item_id, "toll": toll, "qty": qty, "length": 0})
             return result
     except Exception as e:
-        print(f"Error parsing Toll Map: {e}")
+        logger.warning(f"Error parsing Toll Map {toll_map_str!r}: {e}")
     return []
 
 
 def serialize_toll_map(entries):
-    """Serializes the canonical list to JSON string for storage."""
+    """
+    Serializes the canonical list to the JSON string stored in 'Toll Map'. Whole numbers are
+    written as integers (qty 1, length 0), matching what the web UI writes, so one stored
+    format is used everywhere.
+    """
     import json
-    return json.dumps(entries)
+
+    def plain(v):
+        return int(v) if isinstance(v, float) and v.is_integer() else v
+
+    return json.dumps([{k: plain(v) for k, v in e.items()} for e in entries])
 
 
 def format_relation_amount(q_val, l_val, uom_symbol):
@@ -724,7 +812,9 @@ class BaserowClient:
             "Authorization": f"Token {self.token}",
             "Content-Type": "application/json"
         }
-        # Auto-discover table IDs if any are not configured in environment
+        # Auto-discover table IDs if any are not configured in environment. The result is
+        # applied to this process only: persisting it to .env is the job of the explicit
+        # init step (baserow_init / scripts/Baserow-Init), not of constructing a client.
         env_vars = [
             "BASEROW_TABLE_BOM", "BASEROW_TABLE_ASSEMBLY", "BASEROW_TABLE_INSTRUCTIONS",
             "BASEROW_TABLE_PN_CATEGORIES", "BASEROW_TABLE_ITEM_STATES", "BASEROW_TABLE_WI_TEMPLATES",
@@ -732,15 +822,14 @@ class BaserowClient:
         ]
         if any(os.getenv(var) is None for var in env_vars):
             try:
-                from app.baserow_init import discover_baserow_tables, update_env_files
+                from app.baserow_init import discover_baserow_tables
                 discovered = discover_baserow_tables(self.api_url, self.token)
                 if discovered:
-                    update_env_files(discovered)
                     for k, v in discovered.items():
                         if k not in os.environ:
                             os.environ[k] = str(v)
             except Exception as e:
-                logger.debug(f"Auto-discovery during BaserowClient init: {e}")
+                logger.warning(f"Baserow table auto-discovery failed; using default table IDs: {e}")
 
         self.table_bom = os.getenv("BASEROW_TABLE_BOM", "508")
         self.table_assembly = os.getenv("BASEROW_TABLE_ASSEMBLY", "701")
@@ -792,7 +881,7 @@ class BaserowClient:
                 with open(self.templates_path, "r", encoding="utf-8") as f:
                     return json.load(f)
             except Exception as e:
-                print(f"Error loading templates: {e}")
+                logger.error(f"Error loading templates: {e}", exc_info=True)
         # Default templates using the new {a.1}, {a.2}, {t.1}, and {action} notation
         return [
             {"action": "Solder", "template": "{action} {a.1} onto {a.2} using {t.1}"},
@@ -808,7 +897,7 @@ class BaserowClient:
                 json.dump(templates, f, indent=2)
             return True
         except Exception as e:
-            print(f"Error saving templates: {e}")
+            logger.error(f"Error saving templates: {e}", exc_info=True)
             return False
 
     def _get_default_rules(self):
@@ -817,7 +906,7 @@ class BaserowClient:
                 with open(self.rules_path, "r", encoding="utf-8") as f:
                     return json.load(f)
         except Exception as e:
-            print(f"Error loading fallback rules: {e}")
+            logger.error(f"Error loading fallback rules: {e}", exc_info=True)
         return {
             "10": {"name": "Raw Material", "color": "#ff0000"},
             "20": {"name": "Mechanical COTS", "color": "#3b82f6"},
@@ -851,7 +940,7 @@ class BaserowClient:
                     self.rules = rules
                     return rules
         except Exception as e:
-            print(f"Error loading rules from Baserow: {e}")
+            logger.error(f"Error loading rules from Baserow: {e}", exc_info=True)
 
         return self.rules
 
@@ -884,7 +973,7 @@ class BaserowClient:
                     self.states_map = states
                     return states
         except Exception as e:
-            print(f"Error loading states from Baserow: {e}")
+            logger.error(f"Error loading states from Baserow: {e}", exc_info=True)
         return self.states_map
 
     def get_state_id(self, state_name):
@@ -928,7 +1017,7 @@ class BaserowClient:
                     url = f"{self.api_url}/api/database/rows/table/{self.table_pn_categories}/?user_field_names=true"
                     self._request("POST", url, headers=self.headers, json=payload, timeout=10)
         except Exception as e:
-            print(f"Error saving rules to Baserow: {e}")
+            logger.error(f"Error saving rules to Baserow: {e}", exc_info=True)
 
         self.rules = rules
         return True
@@ -962,21 +1051,26 @@ class BaserowClient:
 
     def _request(self, method, url, retries=4, backoff_factor=0.3, **kwargs):
         """Sends an HTTP request with automatic retries on 502, 503, 504, 429, and connection errors."""
+        if method.upper() != "GET":
+            # Lets the audit log list writes made outside a guarded write method.
+            from app.mcp_write_guard import record_raw_write
+            record_raw_write(method, url, kwargs.get("json"))
+        cache = _row_cache.get()
+        if cache is None or method.upper() == "GET":
+            return self._send(method, url, retries, backoff_factor, **kwargs)
+        # A write invalidates every cached table read, before and after it is sent.
+        with cache.lock:
+            cache.rows.clear()
+        try:
+            return self._send(method, url, retries, backoff_factor, **kwargs)
+        finally:
+            with cache.lock:
+                cache.rows.clear()
+
+    def _send(self, method, url, retries, backoff_factor, **kwargs):
         import time
         last_exception = None
         func = getattr(requests, method.lower())
-        try:
-            from unittest.mock import Mock
-            if not isinstance(func, Mock) and (
-                isinstance(getattr(requests, 'get', None), Mock) or 
-                isinstance(getattr(requests, 'post', None), Mock)
-            ):
-                dummy = requests.Response()
-                dummy.status_code = 200
-                dummy._content = b'{"success": true}'
-                return dummy
-        except ImportError:
-            pass
         for attempt in range(retries + 1):
             try:
                 response = func(url, **kwargs)
@@ -1068,8 +1162,8 @@ class BaserowClient:
                         "base_id": base_id,
                         "is_count": is_count
                     }
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"Live UoM lookup for {uom_id_or_val!r} failed, using the built-in table: {e}")
 
         fallback_map = {
             3: {"id": 3, "name": "Piece", "symbol": "pcs", "category": "Unit", "multiplier": 1.0, "base_symbol": "pcs", "base_id": 3, "is_count": True},
@@ -1322,7 +1416,20 @@ class BaserowClient:
         return self.get_uom_info(u_id or u_val)
 
     def _get_all_rows(self, table_id, filters=None):
-        """Helper to fetch all rows handling pagination."""
+        """Helper to fetch all rows handling pagination. Served from the row cache inside row_cache_scope()."""
+        cache = _row_cache.get()
+        if cache is None:
+            return self._fetch_all_rows(table_id, filters)
+        key = (str(table_id), json.dumps(filters or {}, sort_keys=True, default=str))
+        with cache.lock:
+            cached = cache.rows.get(key)
+        if cached is None:
+            cached = self._fetch_all_rows(table_id, filters)
+            with cache.lock:
+                cache.rows[key] = cached
+        return copy.deepcopy(cached)
+
+    def _fetch_all_rows(self, table_id, filters=None):
         url = f"{self.api_url}/api/database/rows/table/{table_id}/"
         params = {"user_field_names": "true", "size": 200}  # Baserow max page size
         if filters:
@@ -1378,8 +1485,8 @@ class BaserowClient:
             return rows
 
         with ThreadPoolExecutor(max_workers=2) as executor:
-            fut_parent = executor.submit(fetch, as_parent_params)
-            fut_child = executor.submit(fetch, as_child_params)
+            fut_parent = _submit(executor, fetch, as_parent_params)
+            fut_child = _submit(executor, fetch, as_child_params)
             parent_edges = fut_parent.result()
             child_edges = fut_child.result()
 
@@ -1404,8 +1511,8 @@ class BaserowClient:
         """
         # Fetch BOM and Assembly tables concurrently
         with ThreadPoolExecutor(max_workers=2) as executor:
-            fut_bom = executor.submit(self._get_all_rows, self.table_bom)
-            fut_assembly = executor.submit(self._get_all_rows, self.table_assembly)
+            fut_bom = _submit(executor, self._get_all_rows, self.table_bom)
+            fut_assembly = _submit(executor, self._get_all_rows, self.table_assembly)
             bom_rows = fut_bom.result()
             assembly_rows = fut_assembly.result()
 
@@ -1473,8 +1580,8 @@ class BaserowClient:
 
         # Fetch BOM and Assembly tables concurrently
         with ThreadPoolExecutor(max_workers=2) as executor:
-            fut_bom = executor.submit(self._get_all_rows, self.table_bom)
-            fut_assembly = executor.submit(self._get_all_rows, self.table_assembly)
+            fut_bom = _submit(executor, self._get_all_rows, self.table_bom)
+            fut_assembly = _submit(executor, self._get_all_rows, self.table_assembly)
             bom_rows = fut_bom.result()
             assembly_rows = fut_assembly.result()
 
@@ -1498,9 +1605,7 @@ class BaserowClient:
             quantity = edge.get("Amount of Times")
             length = edge.get("Measurement")
             pcb_symbol = edge.get("PCB Symbol")
-            uom_raw = edge.get("Measurement UoM", [])
-            uom_id = uom_raw[0].get("id") if (isinstance(uom_raw, list) and len(uom_raw) > 0) else None
-            uom_val = uom_raw[0].get("value") if (isinstance(uom_raw, list) and len(uom_raw) > 0) else ""
+            uom_id, uom_val = edge_uom(edge)
 
             rel = {
                 "child_id": child_id,
@@ -1712,8 +1817,8 @@ class BaserowClient:
         logger.debug("get_graph_nexus_nodes: fetching BOM and Assembly tables (mode=%s)", mode)
 
         with ThreadPoolExecutor(max_workers=2) as executor:
-            fut_bom = executor.submit(self._get_all_rows, self.table_bom)
-            fut_assembly = executor.submit(self._get_all_rows, self.table_assembly)
+            fut_bom = _submit(executor, self._get_all_rows, self.table_bom)
+            fut_assembly = _submit(executor, self._get_all_rows, self.table_assembly)
             bom_rows = fut_bom.result()
             assembly_rows = fut_assembly.result()
 
@@ -1811,8 +1916,8 @@ class BaserowClient:
         logger.debug("get_graph_children: fetching children for item_id=%s (mode=%s)", item_id, mode)
 
         with ThreadPoolExecutor(max_workers=2) as executor:
-            fut_bom = executor.submit(self._get_all_rows, self.table_bom)
-            fut_assembly = executor.submit(self._get_all_rows, self.table_assembly)
+            fut_bom = _submit(executor, self._get_all_rows, self.table_bom)
+            fut_assembly = _submit(executor, self._get_all_rows, self.table_assembly)
             bom_rows = fut_bom.result()
             assembly_rows = fut_assembly.result()
 
@@ -1903,8 +2008,8 @@ class BaserowClient:
         logger.debug("get_graph_parents: fetching parents for item_id=%s", item_id)
 
         with ThreadPoolExecutor(max_workers=2) as executor:
-            fut_bom = executor.submit(self._get_all_rows, self.table_bom)
-            fut_assembly = executor.submit(self._get_all_rows, self.table_assembly)
+            fut_bom = _submit(executor, self._get_all_rows, self.table_bom)
+            fut_assembly = _submit(executor, self._get_all_rows, self.table_assembly)
             bom_rows = fut_bom.result()
             assembly_rows = fut_assembly.result()
 
@@ -2005,7 +2110,7 @@ class BaserowClient:
                         resp.raise_for_status()
                         item["PN Category"] = [{"id": cat_id, "value": prefix}]
                     except Exception as e:
-                        pass
+                        logger.warning(f"Could not auto-fill PN Category of item {item_id}: {e}")
         return item
 
     def get_item(self, item_id):
@@ -2016,10 +2121,10 @@ class BaserowClient:
 
         # Fetch the item itself and its relevant assembly edges concurrently
         with ThreadPoolExecutor(max_workers=2) as executor:
-            fut_item = executor.submit(
+            fut_item = _submit(executor, 
                 self._request, "GET", item_url, headers=self.headers, timeout=15
             )
-            fut_edges = executor.submit(self._get_assembly_rows_for_item, item_id)
+            fut_edges = _submit(executor, self._get_assembly_rows_for_item, item_id)
             item_resp = fut_item.result()
             assembly_rows = fut_edges.result()
 
@@ -2058,7 +2163,7 @@ class BaserowClient:
                 return nid, None
 
             with ThreadPoolExecutor(max_workers=min(len(neighbour_ids), 6)) as executor:
-                futures = {executor.submit(fetch_bom_row, nid): nid for nid in neighbour_ids}
+                futures = {_submit(executor, fetch_bom_row, nid): nid for nid in neighbour_ids}
                 for fut in as_completed(futures):
                     nid, row = fut.result()
                     if row:
@@ -2085,9 +2190,7 @@ class BaserowClient:
             quantity = edge.get("Amount of Times")
             length = edge.get("Measurement")
             pcb_symbol = edge.get("PCB Symbol")
-            uom_raw = edge.get("Measurement UoM", [])
-            uom_id = uom_raw[0].get("id") if (isinstance(uom_raw, list) and len(uom_raw) > 0) else None
-            uom_val = uom_raw[0].get("value") if (isinstance(uom_raw, list) and len(uom_raw) > 0) else ""
+            uom_id, uom_val = edge_uom(edge)
 
             child_part = bom_map.get(child_id)
             if not uom_id and not uom_val and child_part:
@@ -2403,6 +2506,80 @@ class BaserowClient:
         response.raise_for_status()
         return response.json()
 
+    def upload_file_via_url(self, file_url):
+        """Asks Baserow to fetch a public URL into user-files (no local download)."""
+        url = f"{self.api_url}/api/user-files/upload-via-url/"
+        response = self._request("POST", url, headers=self.headers, json={"url": file_url}, timeout=60)
+        response.raise_for_status()
+        return response.json()
+
+    def download_file(self, file_url, max_bytes):
+        """
+        Downloads a user-file (e.g. a Datasheet URL from a file field).
+        Returns (content_bytes, truncated). Reads at most max_bytes + 1 bytes.
+        """
+        response = self._request("GET", file_url, timeout=30, stream=True)
+        response.raise_for_status()
+        chunks = []
+        total = 0
+        truncated = False
+        for chunk in response.iter_content(chunk_size=65536):
+            if not chunk:
+                continue
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > max_bytes:
+                truncated = True
+                break
+        response.close()
+        content = b"".join(chunks)
+        return (content[:max_bytes], truncated)
+
+    def get_row(self, table_id, row_id):
+        """Fetches one raw row (user field names) from any table."""
+        url = f"{self.api_url}/api/database/rows/table/{table_id}/{row_id}/?user_field_names=true"
+        response = self._request("GET", url, headers=self.headers, timeout=10)
+        response.raise_for_status()
+        return response.json()
+
+    def patch_row(self, table_id, row_id, data):
+        """PATCHes one row in any table with user field names."""
+        url = f"{self.api_url}/api/database/rows/table/{table_id}/{row_id}/?user_field_names=true"
+        response = self._request("PATCH", url, headers=self.headers, json=data, timeout=10)
+        response.raise_for_status()
+        return response.json()
+
+    def delete_row(self, table_id, row_id):
+        """Deletes one row from any table."""
+        url = f"{self.api_url}/api/database/rows/table/{table_id}/{row_id}/"
+        response = self._request("DELETE", url, headers=self.headers, timeout=10)
+        response.raise_for_status()
+        return True
+
+    def get_select_options(self, table_id, field_name):
+        """
+        Returns [{"id", "value"}] for a single_select field. Uses the fields endpoint and
+        falls back to the distinct option values seen on existing rows.
+        """
+        try:
+            url = f"{self.api_url}/api/database/fields/table/{table_id}/"
+            res = self._request("GET", url, headers=self.headers, timeout=10)
+            if res.status_code == 200:
+                for f in res.json():
+                    if f.get("name") == field_name:
+                        return [
+                            {"id": o.get("id"), "value": o.get("value")}
+                            for o in (f.get("select_options") or [])
+                        ]
+        except Exception as e:
+            logger.debug(f"Could not list fields for table {table_id}: {e}")
+        seen = {}
+        for row in self._get_all_rows(table_id):
+            val = row.get(field_name)
+            if isinstance(val, dict) and val.get("id") is not None:
+                seen[val["id"]] = {"id": val["id"], "value": val.get("value")}
+        return list(seen.values())
+
     def get_assembly_quantity_decimals(self) -> int:
         """Fetch the number of decimal places allowed for the 'Amount of Times' field in Assembly table."""
         if getattr(self, "_assembly_quantity_decimals", None) is not None:
@@ -2683,11 +2860,11 @@ class BaserowClient:
         fetch_tasks = {}
         with ThreadPoolExecutor(max_workers=3) as executor:
             if duplicate_children:
-                fetch_tasks["children"] = executor.submit(self._get_all_rows, self.table_assembly, {"filter__Item__link_row_has": source_id})
+                fetch_tasks["children"] = _submit(executor, self._get_all_rows, self.table_assembly, {"filter__Item__link_row_has": source_id})
             if duplicate_parents:
-                fetch_tasks["parents"] = executor.submit(self._get_all_rows, self.table_assembly, {"filter__Contains__link_row_has": source_id})
+                fetch_tasks["parents"] = _submit(executor, self._get_all_rows, self.table_assembly, {"filter__Contains__link_row_has": source_id})
             if duplicate_instructions:
-                fetch_tasks["instructions"] = executor.submit(self._get_all_rows, self.table_instructions, {"filter__Parent Item__link_row_has": source_id})
+                fetch_tasks["instructions"] = _submit(executor, self._get_all_rows, self.table_instructions, {"filter__Parent Item__link_row_has": source_id})
             
             if "children" in fetch_tasks:
                 parent_edges = fetch_tasks["children"].result()
@@ -2767,7 +2944,7 @@ class BaserowClient:
         if duplicate_payloads:
             with ThreadPoolExecutor(max_workers=min(len(duplicate_payloads), 8)) as executor:
                 futures = [
-                    executor.submit(self._request, "POST", url, headers=self.headers, json=payload, timeout=15)
+                    _submit(executor, self._request, "POST", url, headers=self.headers, json=payload, timeout=15)
                     for url, payload in duplicate_payloads
                 ]
                 for fut in as_completed(futures):
@@ -2869,6 +3046,37 @@ class BaserowClient:
 
         self.scanner.reset()
         return new_item
+
+    def plan_revision(self, item_id):
+        """
+        Read-only preview of add_revision: the next revision letter, the parent edges that
+        would be re-pointed and the child edges that would be copied.
+        """
+        src_item = self.get_row(self.table_bom, item_id)
+        pn = src_item.get("Part Number")
+        revs = [
+            str(it.get("Revision")).strip().upper()
+            for it in self.get_items()
+            if it.get("Part Number") == pn and it.get("Revision") and str(it.get("Revision")).strip().isalpha()
+        ]
+        if not revs:
+            src_rev = str(src_item.get("Revision", "")).strip().upper()
+            revs = [src_rev] if src_rev and src_rev.isalpha() else ["A"]
+        revs.sort(key=lambda r: (len(r), r))
+
+        repointed, copied = [], []
+        for edge in self._get_all_rows(self.table_assembly):
+            if item_id in link_ids(edge.get("Contains")):
+                repointed.append(edge["id"])
+            if item_id in link_ids(edge.get("Item")) and link_id(edge.get("Contains")) is not None:
+                copied.append(edge["id"])
+        return {
+            "part_number": pn,
+            "next_revision": get_next_revision_str(revs[-1]),
+            "old_state_value": src_item.get("State"),
+            "repointed_edge_ids": repointed,
+            "copied_child_edge_ids": copied,
+        }
 
     def add_revision(self, item_id, old_state="EOL"):
         """
@@ -2991,19 +3199,7 @@ class BaserowClient:
         # 1. Re-point parents: for every assembly edge where old revision is Child (Contains),
         # PATCH Contains to the new revision row so old revision appears in no parent BOM.
         for edge in assembly_rows:
-            child_link = edge.get("Contains") or []
-            is_old_child = False
-            if isinstance(child_link, list):
-                is_old_child = any(
-                    (c.get("id") == item_id if isinstance(c, dict) else c == item_id)
-                    for c in child_link
-                )
-            elif isinstance(child_link, dict):
-                is_old_child = (child_link.get("id") == item_id)
-            elif child_link == item_id:
-                is_old_child = True
-
-            if is_old_child:
+            if item_id in link_ids(edge.get("Contains")):
                 edge_id = edge["id"]
                 patch_url = f"{self.api_url}/api/database/rows/table/{self.table_assembly}/{edge_id}/?user_field_names=true"
                 patch_payload = {"Contains": [new_item_id]}
@@ -3013,23 +3209,8 @@ class BaserowClient:
         # 2. Copy previous revision's children to new revision, preserving UoM.
         # The old revision keeps its own child edges as historical snapshot (do NOT repoint/delete).
         for edge in assembly_rows:
-            parent_link = edge.get("Item") or []
-            child_link = edge.get("Contains") or []
-
-            is_old_parent = False
-            if isinstance(parent_link, list):
-                is_old_parent = any(
-                    (p.get("id") == item_id if isinstance(p, dict) else p == item_id)
-                    for p in parent_link
-                )
-            elif isinstance(parent_link, dict):
-                is_old_parent = (parent_link.get("id") == item_id)
-            elif parent_link == item_id:
-                is_old_parent = True
-
-            if is_old_parent and child_link:
-                first_child = child_link[0] if isinstance(child_link, list) else child_link
-                child_id = first_child.get("id") if isinstance(first_child, dict) else first_child
+            if item_id in link_ids(edge.get("Item")):
+                child_id = link_id(edge.get("Contains"))
                 if child_id is not None:
                     quantity = edge.get("Amount of Times")
                     length = edge.get("Measurement")
@@ -3081,9 +3262,9 @@ class BaserowClient:
         """Returns a list of available instruction sets for a parent item with step count and balance status."""
         self._ensure_instructions_fields()
         with ThreadPoolExecutor(max_workers=3) as executor:
-            fut_inst = executor.submit(self._get_all_rows, self.table_instructions)
-            fut_bom = executor.submit(self._get_all_rows, self.table_bom)
-            fut_asm = executor.submit(self._get_all_rows, self.table_assembly)
+            fut_inst = _submit(executor, self._get_all_rows, self.table_instructions)
+            fut_bom = _submit(executor, self._get_all_rows, self.table_bom)
+            fut_asm = _submit(executor, self._get_all_rows, self.table_assembly)
             instruction_rows = fut_inst.result()
             bom_rows = fut_bom.result()
             assembly_rows = fut_asm.result()
@@ -3116,22 +3297,7 @@ class BaserowClient:
             return []
 
         # Hierarchy traversal to compute required quantities for parent_id
-        parent_to_children = {}
-        for edge in assembly_rows:
-            p_link = edge.get("Item")
-            c_link = edge.get("Contains")
-            if p_link and c_link and isinstance(p_link, list) and isinstance(c_link, list):
-                pid = p_link[0]["id"]
-                cid = c_link[0]["id"]
-                q = edge.get("Amount of Times")
-                qty = int(q) if (q is not None and q != "") else 1
-                if pid not in parent_to_children:
-                    parent_to_children[pid] = []
-                parent_to_children[pid].append({
-                    "child_id": cid,
-                    "quantity": qty,
-                    "edge_id": edge["id"]
-                })
+        parent_to_children = build_children_map(assembly_rows)
 
         required_edges = {}
 
@@ -3242,7 +3408,7 @@ class BaserowClient:
                 if "Tool Map" not in field_names:
                     missing.append("Tool Map (text)")
                 if missing:
-                    print(
+                    logger.warning(
                         f"[WARNING] Missing fields in Assembly Instructions table (table {self.table_instructions}): "
                         + ", ".join(missing) +
                         ". The API token does not have permission to create fields. "
@@ -3253,7 +3419,7 @@ class BaserowClient:
                     return
                 self._instructions_fields_checked = True
         except Exception as e:
-            print(f"Error checking instructions fields: {e}")
+            logger.error(f"Error checking instructions fields: {e}", exc_info=True)
 
     def get_instruction_set_details(self, parent_id, set_index):
         """
@@ -3263,9 +3429,9 @@ class BaserowClient:
         """
         self._ensure_instructions_fields()
         with ThreadPoolExecutor(max_workers=3) as executor:
-            fut_inst = executor.submit(self._get_all_rows, self.table_instructions)
-            fut_bom = executor.submit(self._get_all_rows, self.table_bom)
-            fut_asm = executor.submit(self._get_all_rows, self.table_assembly)
+            fut_inst = _submit(executor, self._get_all_rows, self.table_instructions)
+            fut_bom = _submit(executor, self._get_all_rows, self.table_bom)
+            fut_asm = _submit(executor, self._get_all_rows, self.table_assembly)
             instruction_rows = fut_inst.result()
             bom_rows = fut_bom.result()
             assembly_rows = fut_asm.result()
@@ -3458,7 +3624,7 @@ class BaserowClient:
                                     "quantity": q_val
                                 })
                 except Exception as e:
-                    print(f"Error parsing Tool Map: {e}")
+                    logger.warning(f"Error parsing Tool Map: {e}")
             
             if not parsed_tool_slots and tool and isinstance(tool, list):
                 for t_ref in tool:
@@ -3545,6 +3711,7 @@ class BaserowClient:
                 } if rec_item else None,
                 "child_item": child_item,
                 "child_items": child_items,
+                "child_item_link_ids": [c.get("id") for c in child if isinstance(c, dict)] if isinstance(child, list) else [],
                 "part_slots": part_slots,
                 "tool_slots": tool_slots,
                 "tool": tool_item,
@@ -3553,33 +3720,7 @@ class BaserowClient:
             })
 
         # Hierarchy traversal to compute required quantities and track source origins
-        parent_to_children = {}
-        for edge in assembly_rows:
-            p_link = edge.get("Item")
-            c_link = edge.get("Contains")
-            if p_link and c_link and isinstance(p_link, list) and isinstance(c_link, list):
-                pid = p_link[0]["id"]
-                cid = c_link[0]["id"]
-                q = edge.get("Amount of Times")
-                qty = int(q) if (q is not None and q != "") else 1
-                length = edge.get("Measurement")
-                pcb_symbol = edge.get("PCB Symbol")
-                
-                uom_raw = edge.get("Measurement UoM", [])
-                uom_id = uom_raw[0].get("id") if (isinstance(uom_raw, list) and len(uom_raw) > 0) else None
-                uom_val = uom_raw[0].get("value") if (isinstance(uom_raw, list) and len(uom_raw) > 0) else ""
-
-                if pid not in parent_to_children:
-                    parent_to_children[pid] = []
-                parent_to_children[pid].append({
-                    "child_id": cid,
-                    "quantity": qty,
-                    "edge_id": edge["id"],
-                    "length": length,
-                    "pcb_symbol": pcb_symbol,
-                    "uom_id": uom_id,
-                    "uom_val": uom_val
-                })
+        parent_to_children = build_children_map(assembly_rows, detail=True)
 
         required_edges = {}
         expanded_parents = {}
@@ -3718,7 +3859,9 @@ class BaserowClient:
                 img_url = images[0].get("url") or ""
 
             length = float(edge.get("length") or 0)
-            uom_val = edge.get("uom_val")
+            # The edge link carries the UoM name ("Millimeter"); labels use the symbol ("mm"),
+            # as the part slots do.
+            uom_val = uom_symbol_by_id.get(edge.get("uom_id")) or edge.get("uom_val")
             amount_label = format_relation_amount(req, length, uom_val)
             amount_label_instructed = format_relation_amount(inst, length, uom_val)
 
@@ -3824,8 +3967,11 @@ class BaserowClient:
             results = resp.json().get("results", [])
             if results:
                 return int(results[0].get("Step Order") or 0)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(
+                f"Could not read the max Step Order of item {parent_id} set {set_index}; "
+                f"numbering the new step from 1: {e}"
+            )
         return 0
 
     def create_instruction_step(self, parent_id, set_index, step_data):
@@ -3931,26 +4077,26 @@ class BaserowClient:
     # WI Templates API
     def get_wi_templates(self):
         url = f"{self.api_url}/api/database/rows/table/{self.table_wi_templates}/?user_field_names=true"
-        response = requests.get(url, headers=self.headers)
+        response = self._request("GET", url, headers=self.headers, timeout=15)
         if response.status_code == 200:
             return response.json().get("results", [])
         return []
 
     def create_wi_template(self, data):
         url = f"{self.api_url}/api/database/rows/table/{self.table_wi_templates}/?user_field_names=true"
-        response = requests.post(url, headers=self.headers, json=data)
+        response = self._request("POST", url, headers=self.headers, json=data, timeout=15)
         response.raise_for_status()
         return response.json()
 
     def update_wi_template(self, row_id, data):
         url = f"{self.api_url}/api/database/rows/table/{self.table_wi_templates}/{row_id}/?user_field_names=true"
-        response = requests.patch(url, headers=self.headers, json=data)
+        response = self._request("PATCH", url, headers=self.headers, json=data, timeout=15)
         response.raise_for_status()
         return response.json()
 
     def delete_wi_template(self, row_id):
         url = f"{self.api_url}/api/database/rows/table/{self.table_wi_templates}/{row_id}/"
-        response = requests.delete(url, headers=self.headers)
+        response = self._request("DELETE", url, headers=self.headers, timeout=15)
         response.raise_for_status()
         return True
 
