@@ -1093,7 +1093,8 @@ async function handleRouting() {
       return;
     }
   } else if (hash === '#/settings') {
-    await showSettingsPage();
+    // Settings is its own page (settings.html); this hash route is left from before that.
+    window.location.href = '/settings.html';
     return;
   }
   
