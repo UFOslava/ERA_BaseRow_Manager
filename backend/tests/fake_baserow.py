@@ -184,7 +184,7 @@ class FakeBaserow:
                          "Manufacturer": [], "State": [], "External Part Number": "",
                          "Blackbox": False, "Purchase Kit": False, "Price per unit": None,
                          "Item description": "", "Revision": "", "PN Category": [],
-                         "Disposition": None, "Change reference": ""})
+                         "Disposition": None, "Change reference": "", "Revision Assessment": ""})
         if table == TABLE_INSTRUCTIONS:
             base.update({"Child Item": [], "Tool": [], "Action Receiving Item": [], "Photo": [],
                          "Toll Map": "", "Tool Map": "", "Action": "", "Description": ""})

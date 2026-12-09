@@ -654,6 +654,7 @@ def test_add_revision_client(mock_get, mock_post, mock_patch):
         "Sourced by": "Supplier",
         "Disposition": [],
         "Change reference": "",
+        "Revision Assessment": "",
     }
 
     # 2. GET all flat items (to check existing revisions for PN 40-00127)

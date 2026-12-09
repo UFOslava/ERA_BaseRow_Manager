@@ -3221,7 +3221,7 @@ class BaserowClient:
                 f"change_reference is required for revision {next_rev} (every revision after A): "
                 "give a CR/PR/ECO number or a short reason, plus the date."
             )
-        missing = [f for f in ("Disposition", "Change reference") if f not in src_item]
+        missing = [f for f in ("Disposition", "Change reference", "Revision Assessment") if f not in src_item]
         if missing:
             raise ValueError(
                 f"The BOM table has no {missing} field(s) yet. Create them first "

@@ -2951,6 +2951,7 @@ def test_baserow_client_add_revision_edge_repointing_and_uom_preservation():
         "Blackbox": False,
         "Disposition": [],
         "Change reference": "",
+        "Revision Assessment": "",
     }
 
     all_items = [
