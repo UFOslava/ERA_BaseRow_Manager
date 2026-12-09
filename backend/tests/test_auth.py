@@ -404,7 +404,7 @@ def test_agent_writes_are_recorded_under_the_agent_name(mock_client):
     server = mcp_server.create_mcp_server(mock_client)
     with patch("app.mcp_server.principal_for_tool_call", return_value=agent):
         res = asyncio.run(server.call_tool("create_item", {
-            "part_number": "ME-CHAS-001", "name": "Alu Chassis", "category": "Mechanical"}))
+            "part_number": "20-00001", "name": "Alu Chassis", "category": "Mechanical"}))
     assert "Successfully created" in json.loads(res.content[0].text)["message"]
     entries = mcp_write_guard.read_audit_log()
     assert entries and entries[-1]["user"] == "agent:Claude ERA Nova"
