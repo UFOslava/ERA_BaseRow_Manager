@@ -64,7 +64,7 @@ Traditional commercial and open-source enterprise ERP solutions—most notably *
 - **Assembly Nexus & Graph Explorer:** Visualizes relational assembly dependencies and bidirectional parent/child node relationships.
 - **Dynamic Work Instruction (WI) & SOP Engine:** Author step-by-step assembly instructions, assign tolling item quantities, upload step-specific imagery, and export polished DOCX work instructions using customized templates.
 - **Automated BOM Equilibrium (Balance) Check:** Mathematically verifies that every child component in an assembly hierarchy is fully accounted for across instruction sets.
-- **Problem & Quality Scanner:** Automated rule engine highlighting missing datasheets, missing images, invalid lifecycle states, or broken assembly connections.
+- **BOM Problems Finder:** Rule engine (Settings > Problems) that flags items, e.g. outdated revision references or purchased parts with no real manufacturer. Default rules ship in `backend/app/problem_definitions.json`; edits made in Settings are saved to the data volume (`/app/data`, or `ERA_DATA_DIR`) so they survive a redeploy. MCP tools: `list_problem_definitions`, `find_bom_problems`.
 - **Part Number (PN) Categorization & Revision Tracking:** Prefix-based categorization (e.g., Raw Materials, Mechanical COTS, Electrical Custom, Packaging) and alphanumeric revision management.
 - **Item Lifecycle State Management:** Clear status gating (*Production Use*, *Engineering Use*, *Finish Stock*, *EOL*, *Discard*).
 - **Manufacturer & Supplier Directory:** Contact, vendor, and manufacturer directory linking parts directly to external distributors and datasheets.

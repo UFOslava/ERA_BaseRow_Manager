@@ -2,10 +2,37 @@
   {
     "id": "stale_revision_reference",
     "name": "Stale Revision Reference",
+    "description": "The assembly's BOM or work instructions use an older revision of a part while a more current revision exists.",
     "rule": {
       "field": "has_stale_revision",
       "operator": "equals",
       "value": "true"
+    }
+  },
+  {
+    "id": "missing_manufacturer",
+    "name": "Missing Manufacturer",
+    "description": "A purchased part (20- Mechanical COTS or 40- Electrical COTS) has an MPN or source link but no real manufacturer, or only the TBD placeholder. EOL and Do Not Use items are skipped.",
+    "rule": {
+      "type": "AND",
+      "conditions": [
+        {
+          "type": "OR",
+          "conditions": [
+            { "field": "pn_prefix", "operator": "equals", "value": "20" },
+            { "field": "pn_prefix", "operator": "equals", "value": "40" }
+          ]
+        },
+        { "field": "is_retired", "operator": "equals", "value": "false" },
+        { "field": "has_manufacturer", "operator": "equals", "value": "false" },
+        {
+          "type": "OR",
+          "conditions": [
+            { "field": "has_sourcing_info", "operator": "equals", "value": "true" },
+            { "field": "has_placeholder_manufacturer", "operator": "equals", "value": "true" }
+          ]
+        }
+      ]
     }
   }
 ]
