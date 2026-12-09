@@ -12,7 +12,7 @@ import shutil
 import tempfile
 import requests
 from pathlib import Path
-from app.baserow_init import ERA_SCHEMA_DEFINITIONS, discover_baserow_schema, combine_url_and_port
+from app.baserow_init import ERA_SCHEMA_DEFINITIONS, combine_url_and_port
 
 logger = logging.getLogger(__name__)
 
@@ -182,6 +182,25 @@ def read_audit_log_snapshot() -> tuple:
     return data, entry_count
 
 
+def resolve_backup_tables() -> dict:
+    """
+    The ERA tables a backup reads and a restore writes, from the configured table ids
+    (BASEROW_TABLE_* env vars, else the built-in defaults): {"tables": {name: {id, env_var}}}.
+
+    Deliberately no discovery by table name and no admin login: a second database holding
+    tables with the same names (a duplicate made for a restore test, say) must never be
+    backed up or wiped in place of the configured one, and the database token is enough
+    to read and write rows.
+    """
+    tables = {}
+    for table_name, definition in ERA_SCHEMA_DEFINITIONS.items():
+        env_var = definition.get("env_var")
+        configured = (os.getenv(env_var) or "").strip() if env_var else ""
+        table_id = configured or str(definition.get("default_id") or "").strip()
+        tables[table_name] = {"id": table_id or None, "env_var": env_var}
+    return {"tables": tables}
+
+
 def create_backup(
     api_url: str = None,
     token: str = None,
@@ -194,6 +213,10 @@ def create_backup(
     Creates an incremental ZIP archive backup of the Baserow database.
     Stores rows in tables/*.json and attachment metadata in attachments/index.json.
     Attachment bodies are content-addressed and stored once in _blobs/.
+
+    Uses only the database token. admin_email and admin_password are accepted for backward
+    compatibility and ignored. If a table cannot be read the archive is still written, but
+    the manifest marks it incomplete and lists the error; restore leaves such tables alone.
     """
     api_url = (api_url or os.getenv("BASEROW_API_URL", "http://localhost:7070")).rstrip("/")
     token = token or os.getenv("BASEROW_TOKEN", "")
@@ -216,13 +239,8 @@ def create_backup(
     # Auth headers
     headers = {"Authorization": f"Token {token}", "Content-Type": "application/json"}
     
-    # Discover schema
-    schema = discover_baserow_schema(
-        api_url=api_url,
-        token=token,
-        admin_email=admin_email,
-        admin_password=admin_password
-    )
+    schema = resolve_backup_tables()
+    backup_errors = []
 
     tables_data = {}
     table_row_counts = {}
@@ -237,6 +255,7 @@ def create_backup(
     for table_name, table_info in schema.get("tables", {}).items():
         table_id = table_info.get("id")
         if not table_id:
+            backup_errors.append({"table": table_name, "error": f"No table id configured ({table_info.get('env_var')})."})
             continue
         try:
             rows = fetch_all_table_rows(api_url, headers, str(table_id))
@@ -313,8 +332,10 @@ def create_backup(
                                         })
                                     except Exception as e:
                                         logger.warning(f"Could not download attachment {file_url}: {e}")
+                                        backup_errors.append({"table": table_name, "row_id": row.get("id"), "attachment": file_name, "error": str(e)})
         except Exception as e:
             logger.error(f"Error archiving table '{table_name}' (ID {table_id}): {e}")
+            backup_errors.append({"table": table_name, "error": str(e)})
             tables_data[table_name] = {
                 "table_id": table_id,
                 "env_var": table_info.get("env_var"),
@@ -343,6 +364,9 @@ def create_backup(
         "backup_type": backup_type,
         "retention_policy": retention_tag,
         "note": custom_note,
+        # False when any table could not be read: the archive is not a full copy.
+        "complete": not any("attachment" not in e for e in backup_errors),
+        "errors": backup_errors,
         "storage_format": "incremental-v1",
         "metrics": {
             "bom_items_count": bom_items_count,
@@ -383,6 +407,8 @@ def create_backup(
     archive_size = os.path.getsize(zip_path)
     manifest["metrics"]["archive_size_bytes"] = archive_size
 
+    if not manifest["complete"]:
+        logger.error(f"Backup {zip_filename} is INCOMPLETE: {[e for e in backup_errors if 'attachment' not in e]}")
     logger.info(f"Backup created successfully: {zip_filename} ({archive_size} bytes, {total_rows} rows, {total_attachment_count} attachments, new_blobs={new_blobs_count}, reused={reused_blobs_count})")
     return manifest
 
@@ -548,6 +574,7 @@ def apply_retention_policy(backups_path: str = None) -> list:
     Applies retention pruning:
     - Retains Thursday backups for 52 weeks (364 days).
     - Retains all other consecutive daily backups for 14 days.
+    - Never prunes manual backups (milestones); a person deletes those.
     - Prunes unreferenced orphan blobs from the blob store.
     Returns list of pruned filenames.
     """
@@ -569,6 +596,8 @@ def apply_retention_policy(backups_path: str = None) -> list:
         ts_str = manifest.get("timestamp")
         if not ts_str:
             continue
+        if manifest.get("backup_type") == "manual":
+            continue  # manual backups are milestones (e.g. before a migration): only a person deletes them
         
         try:
             created_at = datetime.datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
@@ -673,6 +702,11 @@ def restore_backup(backup_id: str, api_url: str = None, token: str = None) -> di
         backup_type="safety_pre_restore",
         custom_note=f"Automatic safety backup before restoring {clean_id}"
     )
+    if safety_manifest.get("complete") is False:
+        raise RuntimeError(
+            f"Restore cancelled: the safety backup {safety_manifest.get('backup_id')} could not read every table "
+            f"({[e for e in safety_manifest.get('errors', []) if 'attachment' not in e]}). Nothing was changed."
+        )
 
     headers = {"Authorization": f"Token {token}", "Content-Type": "application/json"}
 
@@ -708,9 +742,16 @@ def restore_backup(backup_id: str, api_url: str = None, token: str = None) -> di
                 tdata = json.loads(zip_file.read(item).decode("utf-8"))
                 tables_to_restore[tname] = tdata
 
-        # Map table names to current live table IDs from environment or discovery
-        schema = discover_baserow_schema(api_url=api_url, token=token)
-        live_tables = schema.get("tables", {})
+        # Map table names to the configured live table IDs (never discovered by name)
+        live_tables = resolve_backup_tables().get("tables", {})
+
+        # A table the backup could not read holds no rows: restoring it would empty the live table.
+        skipped_tables = {}
+        for tname, tdata in list(tables_to_restore.items()):
+            if isinstance(tdata, dict) and tdata.get("error"):
+                skipped_tables[tname] = f"not in this backup (it failed to read: {tdata['error']})"
+                logger.warning(f"Not restoring '{tname}': the backup could not read it ({tdata['error']}). Live rows left as they are.")
+                del tables_to_restore[tname]
 
         restored_counts = {}
 
@@ -970,7 +1011,8 @@ def restore_backup(backup_id: str, api_url: str = None, token: str = None) -> di
             "attachments_restored": attachments_restored,
             "attachments_by_table": attachments_by_table,
             "audit_log_entries_in_backup": archived_audit_entries,
-            "unresolved_links": unresolved_links
+            "unresolved_links": unresolved_links,
+            "skipped_tables": skipped_tables
         }
 
 
@@ -1060,6 +1102,8 @@ class BackupSchedulerDaemon:
         self._thread = None
         self._stop_event = threading.Event()
         self._last_backup_date = None
+        self._last_attempt = None
+        self.retry_interval = 3600  # an incomplete daily backup is retried at most once an hour
 
     def start(self):
         if self._thread is None or not self._thread.is_alive():
@@ -1074,28 +1118,46 @@ class BackupSchedulerDaemon:
             self._thread.join(timeout=3)
             logger.info("BackupSchedulerDaemon background thread stopped.")
 
+    def run_once(self, now_local: datetime.datetime = None) -> bool:
+        """One scheduler check. Returns True if it took a backup."""
+        config = load_backup_config()
+        if not config.get("auto_backup_enabled", True):
+            return False
+        now_local = now_local or datetime.datetime.now().astimezone()
+        today_str = now_local.strftime("%Y-%m-%d")
+        start_hour = config.get("daily_backup_start_hour_local", 20)  # 8:00 PM local
+        end_hour = config.get("daily_backup_end_hour_local", 24)      # 12:00 AM local
+
+        in_window = (start_hour <= now_local.hour < end_hour) if end_hour < 24 else (now_local.hour >= start_hour)
+        if not in_window:
+            return False
+        if self._last_attempt is not None and time.monotonic() - self._last_attempt < self.retry_interval:
+            return False
+
+        # Only a complete scheduled backup counts: a manual or safety backup taken in the
+        # morning does not cover the day's later changes, and an incomplete one is retried.
+        existing_today = any(
+            b.get("timestamp", "").startswith(today_str)
+            and b.get("backup_type") == "daily"
+            and b.get("complete", True)
+            for b in list_backups()
+        )
+        if existing_today:
+            return False
+
+        self._last_attempt = time.monotonic()
+        logger.info(f"Triggering automated end-of-workday backup for {today_str} (local time: {now_local.strftime('%H:%M:%S')})...")
+        create_backup(backup_type="daily", custom_note="Automated scheduled daily backup (end of workday)")
+        self._last_backup_date = today_str
+        apply_retention_policy()
+        return True
+
     def _run_loop(self):
         # Initial wait of 10s after startup
         time.sleep(10)
         while not self._stop_event.is_set():
             try:
-                config = load_backup_config()
-                if config.get("auto_backup_enabled", True):
-                    now_local = datetime.datetime.now().astimezone()
-                    today_str = now_local.strftime("%Y-%m-%d")
-                    start_hour = config.get("daily_backup_start_hour_local", 20) # 8:00 PM local
-                    end_hour = config.get("daily_backup_end_hour_local", 24)     # 12:00 AM local
-
-                    # Check existing backups to see if one was already done today
-                    existing_today = any(b.get("timestamp", "").startswith(today_str) for b in list_backups())
-
-                    in_window = (start_hour <= now_local.hour < end_hour) if end_hour < 24 else (now_local.hour >= start_hour)
-                    if not existing_today and in_window:
-                        logger.info(f"Triggering automated end-of-workday backup for {today_str} (local time: {now_local.strftime('%H:%M:%S')})...")
-                        create_backup(backup_type="daily", custom_note="Automated scheduled daily backup (end of workday)")
-                        self._last_backup_date = today_str
-                        # Apply retention pruning
-                        apply_retention_policy()
+                self.run_once()
             except Exception as e:
                 logger.error(f"Error in BackupScheduler loop: {e}")
 

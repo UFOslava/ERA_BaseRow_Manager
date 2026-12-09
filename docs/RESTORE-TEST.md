@@ -62,8 +62,6 @@ BASEROW_TABLE_WI_TEMPLATES=<id>
 BASEROW_TABLE_MANUFACTURERS=<id>
 BASEROW_TABLE_SUPPLIERS=<id>
 BASEROW_TABLE_CONTACTS=<id>
-BASEROW_ADMIN_EMAIL=
-BASEROW_ADMIN_PASSWORD=unused
 BACKEND_PORT=5050
 MCP_PORT=8051
 EOF
@@ -75,8 +73,8 @@ Add the Baserow network to the test backend (for example in a small
 `external: true`) and keep its ports on 127.0.0.1, like the live stack.
 
 `-p era-restore-test` gives the container its own `backend-backups` volume, so nothing it
-writes lands next to the live backups. Leaving `BASEROW_ADMIN_EMAIL` empty keeps discovery on
-the scoped token instead of an admin login that can see every database.
+writes lands next to the live backups. Backup and restore use only the table ids above and
+the scoped token; they never look tables up by name or log in as a Baserow admin.
 
 Check it is looking at the copy, not at ERA:
 
