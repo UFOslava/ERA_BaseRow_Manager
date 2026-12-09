@@ -18,41 +18,19 @@ import {
   setSTATE_COLORS, setIsDefaultMode, setTopLevelOffset, setTopLevelTotal, setTopLevelBatch, setFilterHasParents,
   setFilterHasChildren, setCurrentViewMode, setParentCountsMap, setItemHasChildrenSet, setProblemsCountMap
 } from './explorer/state.js';
+import { openWiExportModal } from './explorer/wi-export.js';
+import { setButtonLoading, withBusy, highlightText, showToast, showLoadingToast, showConfirmModal } from './explorer/ui.js';
 
 
 /**
  * Show a spinner on a button while an async operation runs.
  * Returns a cleanup function that restores the original content.
  */
-function setButtonLoading(btn, loadingHtml = '<i class="fa-solid fa-spinner fa-spin"></i>') {
-  if (!btn) return () => {};
-  const original = btn.innerHTML;
-  const wasDisabled = btn.disabled;
-  btn.disabled = true;
-  btn.innerHTML = loadingHtml;
-  return () => {
-    btn.innerHTML = original;
-    btn.disabled = wasDisabled;
-  };
-}
 
 /**
  * Runs fn() with isBusy guard, spinner on btn, and optional global lockClass on body.
  * Returns the fn() result or undefined if already busy.
  */
-async function withBusy(btn, fn, loadingHtml) {
-  if (isBusy) return;
-  setIsBusy(true);
-  document.body.classList.add('ui-busy');
-  const restore = setButtonLoading(btn, loadingHtml);
-  try {
-    return await fn();
-  } finally {
-    restore();
-    setIsBusy(false);
-    document.body.classList.remove('ui-busy');
-  }
-}
 
 
 let bomExplorerView = document.getElementById('bom-explorer-view');
@@ -2637,91 +2615,8 @@ function renderFlatBomRow(item) {
   return rowEl;
 }
 
-function highlightText(text, query) {
-  if (!text) return '';
-  const safeText = escapeHtml(text);
-  if (!query) return safeText;
 
-  const safeQuery = escapeHtml(query);
-  const escapedQuery = safeQuery.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
-  const regex = new RegExp(`(${escapedQuery})`, 'gi');
-  return safeText.replace(regex, '<mark>$1</mark>');
-}
 
-function showToast(message, type = 'success', progress = null) {
-  const toastContainer = document.getElementById('toast-container');
-  if (!toastContainer) return null;
-  const toast = document.createElement('div');
-  toast.className = `toast ${type}`;
-  
-  let iconHtml = '✓';
-  if (type === 'error') iconHtml = '✗';
-  else if (type === 'loading') iconHtml = '<span class="toast-hourglass">⏳</span>';
-
-  let progressBarHtml = '';
-  if (type === 'loading') {
-    const isIndeterminate = progress === null || progress === undefined;
-    const progressWidth = isIndeterminate ? 30 : Math.min(100, Math.max(0, progress));
-    const barClass = isIndeterminate ? 'toast-progress-bar indeterminate' : 'toast-progress-bar';
-    progressBarHtml = `
-      <div class="toast-progress-track">
-        <div class="${barClass}" style="width: ${progressWidth}%;"></div>
-      </div>
-    `;
-  }
-  
-  toast.innerHTML = `
-    <span class="toast-icon">${iconHtml}</span>
-    <span class="toast-text">${escapeHtml(message)}</span>
-    ${progressBarHtml}
-  `;
-  toastContainer.appendChild(toast);
-  
-  const textSpan = toast.querySelector('.toast-text');
-  const progressBar = toast.querySelector('.toast-progress-bar');
-  
-  let timeoutId = null;
-  if (type !== 'loading') {
-    timeoutId = setTimeout(() => {
-      toast.remove();
-    }, 4000);
-  }
-  
-  const toastHandle = {
-    element: toast,
-    updateProgress(percent, newText) {
-      if (newText && textSpan) {
-        textSpan.textContent = newText;
-      }
-      if (progressBar) {
-        if (percent === null || percent === undefined) {
-          progressBar.classList.add('indeterminate');
-          progressBar.style.width = '30%';
-        } else {
-          progressBar.classList.remove('indeterminate');
-          const clamped = Math.min(100, Math.max(0, percent));
-          progressBar.style.width = `${clamped}%`;
-        }
-      }
-    },
-    dismiss() {
-      if (timeoutId) clearTimeout(timeoutId);
-      toast.remove();
-    },
-    complete(finalMessage) {
-      this.updateProgress(100, finalMessage || 'Done');
-      setTimeout(() => {
-        this.dismiss();
-      }, 600);
-    }
-  };
-
-  return toastHandle;
-}
-
-function showLoadingToast(message, initialProgress = null) {
-  return showToast(message, 'loading', initialProgress);
-}
 
 function getItemRevision(id) {
   const item = allItems.find(i => i.id === id);
@@ -3440,59 +3335,6 @@ async function handleDroppedFiles(files) {
   }
 }
 
-function showConfirmModal(title, message, previewHtml, onAccept) {
-  const modal = document.getElementById('confirm-modal');
-  const titleEl = document.getElementById('confirm-modal-title');
-  const messageEl = document.getElementById('confirm-modal-message');
-  const previewEl = document.getElementById('confirm-modal-preview');
-  const btnClose = document.getElementById('btn-close-confirm');
-  const btnCancel = document.getElementById('btn-confirm-cancel');
-  const btnAccept = document.getElementById('btn-confirm-accept');
-
-  if (!modal || !titleEl || !messageEl || !btnAccept) return;
-
-  titleEl.textContent = title;
-  messageEl.textContent = message;
-  
-  if (previewEl) {
-    previewEl.innerHTML = previewHtml || '';
-  }
-
-  modal.style.display = 'flex';
-  modal.offsetHeight; // force reflow
-  modal.classList.add('open');
-
-  const closeModal = () => {
-    modal.classList.remove('open');
-    setTimeout(() => {
-      modal.style.display = 'none';
-    }, 300);
-    cleanup();
-  };
-
-  const handleAccept = () => {
-    onAccept();
-    closeModal();
-  };
-
-  const cleanup = () => {
-    btnAccept.removeEventListener('click', handleAccept);
-    btnCancel?.removeEventListener('click', closeModal);
-    btnClose?.removeEventListener('click', closeModal);
-    modal.removeEventListener('click', handleOverlayClick);
-  };
-
-  const handleOverlayClick = (e) => {
-    if (e.target === modal) {
-      closeModal();
-    }
-  };
-
-  btnAccept.addEventListener('click', handleAccept);
-  btnCancel?.addEventListener('click', closeModal);
-  btnClose?.addEventListener('click', closeModal);
-  modal.addEventListener('click', handleOverlayClick);
-}
 
 async function ensureAllItemsLoaded(force = false) {
   if (isFlatItemsLoaded && !force && allItems.length > 1) return;
@@ -6671,103 +6513,3 @@ export {
   formatPriceNumber,
   getRevisionsForPN
 };
-
-// --- WI Export Logic ---
-let wiExportParentId = null;
-let wiExportSetIndex = null;
-
-async function openWiExportModal(parentId, setIndex) {
-  wiExportParentId = parentId;
-  wiExportSetIndex = setIndex;
-  
-  const modal = document.getElementById('wi-export-modal');
-  const select = document.getElementById('wi-template-select');
-  if (!modal || !select) return;
-  
-  select.innerHTML = '<option value="">Loading...</option>';
-  modal.style.display = 'flex';
-  setTimeout(() => { modal.classList.add('open'); }, 10);
-  
-  try {
-    const templates = await fetchWiTemplates();
-    const validTemplates = (templates || []).filter(t => t.Valid || t.Approved);
-    
-    if (validTemplates.length === 0) {
-      select.innerHTML = '<option value="">No valid templates found</option>';
-      document.getElementById('btn-wi-export-confirm').disabled = true;
-    } else {
-      select.innerHTML = validTemplates.map(t => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.Name)}</option>`).join('');
-      document.getElementById('btn-wi-export-confirm').disabled = false;
-    }
-  } catch (err) {
-    select.innerHTML = '<option value="">Failed to load templates</option>';
-    document.getElementById('btn-wi-export-confirm').disabled = true;
-  }
-}
-
-document.getElementById('btn-close-wi-export')?.addEventListener('click', () => {
-  const modal = document.getElementById('wi-export-modal');
-  if (modal) {
-    modal.classList.remove('open');
-    setTimeout(() => { modal.style.display = 'none'; }, 300);
-  }
-});
-
-document.getElementById('btn-wi-export-cancel')?.addEventListener('click', () => {
-  const modal = document.getElementById('wi-export-modal');
-  if (modal) {
-    modal.classList.remove('open');
-    setTimeout(() => { modal.style.display = 'none'; }, 300);
-  }
-});
-
-document.getElementById('btn-wi-export-confirm')?.addEventListener('click', async () => {
-  const templateId = document.getElementById('wi-template-select').value;
-  if (!templateId) return;
-  
-  const btn = document.getElementById('btn-wi-export-confirm');
-  const origText = btn.textContent;
-  btn.textContent = 'Exporting...';
-  btn.disabled = true;
-  
-  try {
-    const res = await exportWiDocument(wiExportParentId, wiExportSetIndex, templateId);
-    const blob = await res.blob();
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    
-    const contentDisposition = res.headers.get('Content-Disposition');
-    let fileName = 'Export.docx';
-    if (contentDisposition && contentDisposition.indexOf('filename=') !== -1) {
-        const matches = /filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/.exec(contentDisposition);
-        if (matches != null && matches[1]) {
-            fileName = matches[1].replace(/['"]/g, '');
-        }
-    }
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    window.URL.revokeObjectURL(url);
-    a.remove();
-    
-    const modal = document.getElementById('wi-export-modal');
-    if (modal) {
-      modal.classList.remove('open');
-      setTimeout(() => { modal.style.display = 'none'; }, 300);
-    }
-    showToast('Export successful!', 'success');
-  } catch (err) {
-    showToast(err.message, 'error');
-  } finally {
-    btn.textContent = origText;
-    btn.disabled = false;
-  }
-});
-
-document.getElementById('btn-export-instruction-set')?.addEventListener('click', () => {
-  if (currentInstructionParentId && currentInstructionSetIndex !== null) {
-    openWiExportModal(currentInstructionParentId, currentInstructionSetIndex);
-  }
-});
-
