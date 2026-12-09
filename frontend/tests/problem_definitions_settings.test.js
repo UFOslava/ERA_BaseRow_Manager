@@ -113,6 +113,23 @@ describe('Problem Definitions Tab Settings & Rule Builder', () => {
     expect(sourcedOptions).toContain('TBD');
   });
 
+  it('offers the manufacturer and revision facts as true/false fields', () => {
+    const container = document.getElementById('problems-editor-container');
+    container.querySelector('.problem-def-header').click();
+
+    const fieldSelect = container.querySelectorAll('.rule-condition')[1].querySelector('.cond-field-select');
+    const values = Array.from(fieldSelect.options).map(o => o.value);
+    for (const f of ['has_stale_revision', 'has_manufacturer', 'has_placeholder_manufacturer', 'has_sourcing_info', 'pn_prefix', 'is_retired', 'Manufacturer']) {
+      expect(values).toContain(f);
+    }
+
+    fieldSelect.value = 'has_manufacturer';
+    fieldSelect.dispatchEvent(new Event('change'));
+    const updated = container.querySelectorAll('.rule-condition')[1];
+    expect(updated.querySelector('.cond-field-select').value).toBe('has_manufacturer');
+    expect(updated.querySelector('input.cond-toggle-input')).not.toBeNull();
+  });
+
   it('renders a themed toggle switch for true/false binary flags (is_in_assembly, has_children)', () => {
     const container = document.getElementById('problems-editor-container');
     // Expand card
