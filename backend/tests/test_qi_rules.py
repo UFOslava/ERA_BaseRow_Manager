@@ -1,3 +1,4 @@
+import json
 """QI-001 Rev.A rules: lifecycle, disposition, revisions and item format checks."""
 
 import pytest
@@ -207,9 +208,65 @@ def test_unknown_items_carry_where_used_and_conflicts_are_reported():
 
     conflicts = _conflicts(report, rows, edges, steps)
     assert [c["id"] for c in conflicts] == [4]
-    assert conflicts[0]["bom_edges"][0]["edge_id"] == 102
-    assert conflicts[0]["wi_steps"][0]["step_id"] == 900
-    assert conflicts[0]["used_by_current_parent"] is True
+    c = conflicts[0]
+    assert c["newest_revision"] == "40-00002 Rev.B" and c["auto_fixed"] == 2
+    edge = next(r for r in c["references"] if r["kind"] == "BOM edge")
+    assert edge["ref_id"] == 102 and edge["_patch"] == {"Contains": [5]}
+    assert edge["parent_description"] == "x"
+    step = next(r for r in c["references"] if r["kind"] == "WI step")
+    assert step["ref_id"] == 900 and json.loads(step["_patch"]["Toll Map"])[0]["item_id"] == 5
+
+
+def test_conflicts_keep_history_and_flag_duplicates():
+    from app.migrate_qi001 import _propose_states, _conflicts
+    rows = [
+        _row(1, "55-00001", "A", "Production Use"),      # current parent, already has rev B too
+        _row(2, "55-00002", "A", "Production Use"),      # old parent revision ...
+        _row(3, "55-00002", "B", "Production Use"),      # ... superseded by this one
+        _row(4, "40-00002", "A", "Production Use"),
+        _row(5, "40-00002", "B", "Production Use"),
+    ]
+    edges = [
+        {"id": 1, "Item": [{"id": 1}], "Contains": [{"id": 4}]},
+        {"id": 2, "Item": [{"id": 1}], "Contains": [{"id": 5}]},
+        {"id": 3, "Item": [{"id": 2}], "Contains": [{"id": 4}]},   # history: parent is Superseded
+    ]
+    report = _propose_states(rows, edges, [])
+    conflicts = {c["id"]: c for c in _conflicts(report, rows, edges, [])}
+    refs = {r["ref_id"]: r for r in conflicts[4]["references"]}
+    assert refs[1]["action"].startswith("review") and refs[1]["_patch"] is None
+    assert refs[3]["action"] == "history, kept"
+    assert 2 not in conflicts   # 55-00002 Rev.A is used by nobody current
+
+
+def test_owner_obsolete_list_and_unknown_in_use():
+    from app.migrate_qi001 import _propose_states
+    rows = [
+        _row(1, "80-00000", "A", "Production Use"),
+        _row(2, "20-00010", "A", "Unknown"),            # screw used in the product -> Development
+        _row(3, "20-00011", "A", "Unknown"),            # unused -> stays for review
+        _row(4, "40-00022", "A", "Production Use"),     # SMT resistor on the obsolete list
+        _row(5, "55-00003", "A", "Unknown"),            # Unknown sub-assembly used by the product
+        _row(6, "20-00012", "A", "Unknown"),            # ... and its Unknown child
+    ]
+    edges = [
+        {"id": 1, "Item": [{"id": 1}], "Contains": [{"id": 2}]},
+        {"id": 2, "Item": [{"id": 1}], "Contains": [{"id": 5}]},
+        {"id": 3, "Item": [{"id": 5}], "Contains": [{"id": 6}]},
+    ]
+    report = {r["id"]: r for r in _propose_states(rows, edges, [], obsolete={"40-00022": "SMT"})}
+    assert report[2]["proposed_state"] == "Development" and report[2]["review_list"] is None
+    assert report[3]["proposed_state"] == "Unknown" and report[3]["review_list"] == "unknown"
+    assert (report[4]["proposed_state"], report[4]["rule"]) == ("Obsolete", "owner-obsolete")
+    assert report[5]["proposed_state"] == "Development"
+    assert report[6]["proposed_state"] == "Development"
+
+
+def test_obsolete_list_file_is_valid():
+    from app.migrate_qi001 import _load_obsolete
+    from app.qi_rules import is_valid_pn
+    listed = _load_obsolete()
+    assert listed and all(is_valid_pn(pn) for pn in listed)
 
 
 def test_aml_proposals_use_to_review():
@@ -227,8 +284,8 @@ def test_aml_proposals_use_to_review():
     for p in props:
         by_item.setdefault(p["item_id"], []).append(p["status"])
     assert by_item[1] == ["Approved"]
-    assert by_item[2] == ["To review"]
-    assert by_item[3] == ["To review"]
+    assert by_item[2] == ["missing manufacturer"]   # not imported; problems finder
+    assert by_item[3] == ["missing manufacturer"]
     assert by_item[4] == ["To review", "To review"]
     relaxed = _propose_approved_manufacturers(bom, [], [], one_approved=False)
     assert [p["status"] for p in relaxed if p["item_id"] == 4] == ["Approved", "Approved"]

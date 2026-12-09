@@ -170,6 +170,20 @@ LEGACY_UNKNOWN = ("Unknown", "")
 TOP_PRODUCT_PREFIX = "80-"
 
 
+OBSOLETE_LIST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "qi001_obsolete.json")
+
+
+def _load_obsolete(path: str = OBSOLETE_LIST) -> dict:
+    """PN -> reason, from qi001_obsolete.json (owner's knock-out list)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {}
+    reason = data.get("reason") or "owner's obsolete list"
+    return {str(pn).strip(): reason for pn in data.get("part_numbers") or []}
+
+
 def _link_ids(value) -> list:
     if not isinstance(value, list):
         return []
@@ -253,7 +267,7 @@ def _wi_references(instructions: list) -> dict:
 
 
 def _propose_states(rows: list, edges: list = None, instructions: list = None,
-                    last_modified_field: str = None) -> list:
+                    last_modified_field: str = None, obsolete: dict = None) -> list:
     """
     QI-001 Annex C.1, applied per item revision (Claude/Slava, 2026-11-19; D-10 open, so no
     item becomes Released):
@@ -267,7 +281,13 @@ def _propose_states(rows: list, edges: list = None, instructions: list = None,
 
     Rows already in a QI-001 state are kept. Latest revisions with a disposition-only legacy
     value (Finish Stock / Do Not Use) are not covered by Annex C.1: kept and listed for review.
+
+    Owner's additions (Slava, 2026-12-09):
+    - every revision of a PN on the obsolete list (qi001_obsolete.json) -> Obsolete, first;
+    - a latest-revision Unknown item that a current assembly uses -> Development (it is in use);
+      only unused Unknown items stay on the review list.
     """
+    obsolete = obsolete if obsolete is not None else {}
     by_id = {r.get("id"): r for r in rows}
     by_pn = {}
     for row in rows:
@@ -289,7 +309,10 @@ def _propose_states(rows: list, edges: list = None, instructions: list = None,
         proposed, disposition, rule, reason, review = current, existing_disp, "", "", False
         review_list = None
 
-        if current in (STATE_SUPERSEDED, STATE_OBSOLETE):
+        if pn in obsolete:
+            proposed, disposition, rule = STATE_OBSOLETE, "", "owner-obsolete"
+            reason = f"obsolete list: {obsolete[pn]}"
+        elif current in (STATE_SUPERSEDED, STATE_OBSOLETE):
             rule, reason = "kept", "already a QI-001 state"
             if current == STATE_SUPERSEDED and not existing_disp:
                 disposition, review, review_list = "Hold", True, "superseded_hold"
@@ -363,52 +386,140 @@ def _propose_states(rows: list, edges: list = None, instructions: list = None,
             }
             entry["last_modified"] = _last_modified(row, last_modified_field)
         report.append(entry)
+
+    # Unknown items used by a current assembly are in use -> Development. Repeat until stable,
+    # because an Unknown sub-assembly that becomes current makes its Unknown children current too.
+    inactive = (STATE_SUPERSEDED, STATE_OBSOLETE)
+    state_of = {e["id"]: e["proposed_state"] for e in report}
+    changed = True
+    while changed:
+        changed = False
+        for entry in report:
+            if entry.get("review_list") != "unknown":
+                continue
+            current_parents = [
+                p for p in usage.get(entry["id"], {}).get("parents", [])
+                if state_of.get(p) not in inactive and state_of.get(p) not in LEGACY_UNKNOWN
+            ]
+            if current_parents:
+                flags = entry["reason"].split(";", 1)[1] if ";" in entry["reason"] else ""
+                entry.update(
+                    proposed_state=STATE_DEVELOPMENT, rule="C.1-3+in-use", review_list=None,
+                    needs_review=bool(flags),
+                    reason=f"latest revision, Unknown but used by {_label(by_id.get(current_parents[0]))}"
+                           f"{' and others' if len(current_parents) > 1 else ''} -> Development"
+                           + (f";{flags}" if flags else ""),
+                    changes=True,
+                )
+                state_of[entry["id"]] = STATE_DEVELOPMENT
+                changed = True
     return report
 
 
-def _conflicts(report: list, rows: list, edges: list, instructions: list) -> list:
-    """Annex C.1 rule 5: revisions proposed Superseded that a BOM edge or WI step still uses.
+class _StepSource:
+    """Lets mcp_server._plan_wi_repoint read WI steps from an in-memory list."""
+    table_instructions = "steps"
 
-    A parent that is itself Superseded is the old revision's history (add_revision keeps it), so
-    each reference says whether the parent stays current.
+    def __init__(self, steps):
+        self._steps = steps
+
+    def _get_all_rows(self, _table):
+        return self._steps
+
+
+def _conflicts(report: list, rows: list, edges: list, instructions: list) -> list:
     """
+    Annex C.1 rule 5: revisions proposed Superseded that a BOM edge or WI step still uses.
+
+    A reference from a parent that stays current is an honest leftover (the revision was bumped,
+    the BOM line or WI step was not). The apply step re-points it to the newest revision of the
+    same PN, as create_item_revision does, unless the parent already lists that revision (then it
+    is left for review: deleting the old line is a decision). References from a parent that is
+    itself Superseded or Obsolete are history and stay as they are.
+    """
+    from app.mcp_server import _plan_wi_repoint
+
     by_id = {r.get("id"): r for r in rows}
     proposed = {r["id"]: r["proposed_state"] for r in report}
-    superseded = {i for i, st in proposed.items() if st == STATE_SUPERSEDED}
-    wi_refs = _wi_references(instructions or [])
-    steps_by_id = {s.get("id"): s for s in instructions or []}
+    inactive = (STATE_SUPERSEDED, STATE_OBSOLETE)
+    by_pn = {}
+    for row in rows:
+        by_pn.setdefault(row.get("Part Number"), []).append(row)
+    children_of = {}
+    for edge in edges or []:
+        pid = (_link_ids(edge.get("Item")) or [None])[0]
+        cid = (_link_ids(edge.get("Contains")) or [None])[0]
+        if pid and cid:
+            children_of.setdefault(pid, set()).add(cid)
+    desc = lambda i: str((by_id.get(i) or {}).get("Item description") or "").strip().replace("\n", " ")
+    source = _StepSource(instructions or [])
+
     out = []
-    for item_id in sorted(superseded):
-        edge_refs, step_refs = [], []
+    for item_id in sorted(i for i, st in proposed.items() if st in inactive):
+        row = by_id.get(item_id) or {}
+        newest = max(by_pn.get(row.get("Part Number")) or [row],
+                     key=lambda r: revision_sort_key(str(r.get("Revision") or "")))
+        target = newest.get("id") if newest.get("id") != item_id else None
+        if proposed.get(target) in inactive:
+            target = None   # Obsolete PN: there is nothing current to move to
+        refs = []
         for edge in edges or []:
-            if item_id in _link_ids(edge.get("Contains")):
-                pid = (_link_ids(edge.get("Item")) or [None])[0]
-                edge_refs.append({
-                    "edge_id": edge.get("id"),
-                    "parent": _label(by_id.get(pid)) or str(pid),
-                    "parent_state": proposed.get(pid, ""),
-                })
-        for step_id in wi_refs.get(item_id, []):
-            step = steps_by_id.get(step_id) or {}
-            pid = (_link_ids(step.get("Parent Item")) or [None])[0]
-            step_refs.append({
-                "step_id": step_id,
-                "assembly": _label(by_id.get(pid)) or str(pid),
-                "assembly_state": proposed.get(pid, ""),
+            if item_id not in _link_ids(edge.get("Contains")):
+                continue
+            pid = (_link_ids(edge.get("Item")) or [None])[0]
+            current = proposed.get(pid) not in inactive
+            duplicate = target in children_of.get(pid, set())
+            refs.append({
+                "kind": "BOM edge", "ref_id": edge.get("id"),
+                "parent_id": pid, "parent": _label(by_id.get(pid)) or str(pid), "parent_description": desc(pid),
+                "parent_state": proposed.get(pid, ""),
+                "action": ("history, kept" if not current else
+                           "review: no current revision to move to" if not target else
+                           "review: parent already lists the newest revision" if duplicate else
+                           "re-point to newest revision"),
+                "_patch": {"Contains": [target]} if current and target and not duplicate else None,
             })
-        if edge_refs or step_refs:
-            current_parent = any(
-                r.get("parent_state", r.get("assembly_state")) not in (STATE_SUPERSEDED, STATE_OBSOLETE)
-                for r in edge_refs + step_refs
-            )
+        for plan in _plan_wi_repoint(source, item_id, target if target else item_id):
+            step = next((s for s in instructions or [] if s.get("id") == plan["step_id"]), {})
+            pid = (_link_ids(step.get("Parent Item")) or [None])[0]
+            current = proposed.get(pid) not in inactive
+            refs.append({
+                "kind": "WI step", "ref_id": plan["step_id"],
+                "parent_id": pid, "parent": _label(by_id.get(pid)) or str(pid), "parent_description": desc(pid),
+                "parent_state": proposed.get(pid, ""),
+                "fields": plan["fields"],
+                "action": ("history, kept" if not current else
+                           "re-point to newest revision" if target else "review: no current revision to move to"),
+                "_patch": plan["_patch"] if current and target else None,
+            })
+        if any(r["action"] != "history, kept" for r in refs):
             out.append({
                 "id": item_id,
-                "item": _label(by_id.get(item_id)),
-                "bom_edges": edge_refs,
-                "wi_steps": step_refs,
-                "used_by_current_parent": current_parent,
+                "item": _label(row),
+                "state": proposed.get(item_id),
+                "description": desc(item_id),
+                "newest_revision": _label(newest) if target else "",
+                "newest_revision_id": target,
+                "references": refs,
+                "auto_fixed": sum(1 for r in refs if r["_patch"]),
+                "needs_review": any(r["action"].startswith("review") for r in refs),
             })
     return out
+
+
+def _apply_conflict_repoints(api_url, headers, edge_table, step_table, conflicts):
+    done = 0
+    for conflict in conflicts:
+        for ref in conflict["references"]:
+            if not ref.get("_patch"):
+                continue
+            table = edge_table if ref["kind"] == "BOM edge" else step_table
+            requests.patch(
+                f"{api_url}/api/database/rows/table/{table}/{ref['ref_id']}/?user_field_names=true",
+                headers=headers, json=ref["_patch"], timeout=15,
+            ).raise_for_status()
+            done += 1
+    return done
 
 
 def _review_lists(report: list, approved: list, conflicts: list) -> dict:
@@ -417,8 +528,10 @@ def _review_lists(report: list, approved: list, conflicts: list) -> dict:
         "superseded_hold": pick("superseded_hold"),
         "eol": pick("eol"),
         "unknown": pick("unknown"),
+        "obsolete": [r for r in report if r.get("rule") == "owner-obsolete"],
         "not_covered": pick("not_covered"),
         "aml_to_review": [p for p in approved if p.get("status") == AML_TO_REVIEW],
+        "missing_manufacturer": [p for p in approved if p.get("status") == AML_MISSING],
         "conflicts": conflicts,
     }
 
@@ -547,14 +660,16 @@ def _ensure_approved_table(api_url, headers, db_id, apply):
 
 
 TBD_MANUFACTURER_NAMES = ("tbd", "unknown", "n/a", "?")
+AML_MISSING = "missing manufacturer"   # report-only marker, never written
 
 
 def _propose_approved_manufacturers(bom_rows, manufacturers, existing, one_approved=True):
     """
     Approved Manufacturers rows from the legacy Manufacturer / External Part Number / Source URL
     fields (Claude, 2026-11-19, Q5 and D-07):
-    - no manufacturer on the item -> imported with an empty manufacturer, status "To review";
-    - the placeholder "TBD" manufacturer (ID 123) is itself a defect -> "To review";
+    - no manufacturer on the item, or the placeholder "TBD" manufacturer (ID 123): NOT imported
+      (Slava, 2026-12-09). Listed as missing manufacturer for the BOM problems finder; the
+      legacy fields stay on the item, so nothing is lost;
     - more than one manufacturer while only one Approved MPN per revision is allowed -> every
       row of that item "To review" (a second source is a new PN);
     - otherwise "Approved".
@@ -591,11 +706,9 @@ def _propose_approved_manufacturers(bom_rows, manufacturers, existing, one_appro
             "source_url": source,
         }
         if not mfg_links:
-            if (item.get("id"), None, mpn.lower()) in existing_keys:
-                continue
             proposals.append({
                 **base, "manufacturer_id": None, "manufacturer": "", "supplier_ids": [],
-                "status": AML_TO_REVIEW, "needs_review": True,
+                "status": AML_MISSING, "needs_review": True,
                 "reason": "MPN/source but no manufacturer on the item",
             })
             continue
@@ -606,7 +719,7 @@ def _propose_approved_manufacturers(bom_rows, manufacturers, existing, one_appro
             if (item.get("id"), mfg_id, mpn.lower()) in existing_keys:
                 continue
             if is_tbd(mfg_id, mfg_name):
-                status, reason = AML_TO_REVIEW, "placeholder manufacturer (TBD)"
+                status, reason = AML_MISSING, "placeholder manufacturer (TBD)"
             elif several:
                 status = AML_TO_REVIEW
                 reason = f"{len(mfg_links)} manufacturers on one revision; D-07 allows one Approved MPN"
@@ -623,6 +736,8 @@ def _propose_approved_manufacturers(bom_rows, manufacturers, existing, one_appro
 def _apply_approved_manufacturers(api_url, headers, table_id, proposals):
     created = 0
     for p in proposals:
+        if p["status"] == AML_MISSING:
+            continue
         name = " / ".join(x for x in (f"{p['pn']} Rev.{p['rev']}", p.get("manufacturer") or "", p["mpn"]) if x)
         payload = {
             "Name": name,
@@ -731,7 +846,7 @@ def main(argv=None):
     approved_proposals = _propose_approved_manufacturers(
         rows, manufacturers, existing_approved, one_approved=one_approved_per_revision()
     )
-    report = _propose_states(rows, edges, instructions, last_modified_field)
+    report = _propose_states(rows, edges, instructions, last_modified_field, obsolete=_load_obsolete())
     conflicts = _conflicts(report, rows, edges, instructions)
     review_lists = _review_lists(report, approved_proposals, conflicts)
     summary = _summary(report)
@@ -774,6 +889,11 @@ def main(argv=None):
     if args.apply:
         changed = _apply_report(api_url, headers, bom_id, states_id, report)
         print(f"Applied {changed} row update(s).")
+        repointed = _apply_conflict_repoints(
+            api_url, headers, os.getenv("BASEROW_TABLE_ASSEMBLY", "701"),
+            os.getenv("BASEROW_TABLE_INSTRUCTIONS", "5770"), conflicts,
+        )
+        print(f"Re-pointed {repointed} BOM line(s) / WI step(s) to the newest revision.")
         if approved_table_id:
             created = _apply_approved_manufacturers(api_url, headers, approved_table_id, approved_proposals)
             print(f"Created {created} approved-manufacturer row(s).")
