@@ -276,6 +276,7 @@ def test_aml_proposals_use_to_review():
          "External Part Number": "LM317"},
         {"id": 2, "Part Number": "40-00002", "Revision": "A", "External Part Number": "X1"},
         {"id": 3, "Part Number": "40-00003", "Revision": "A", "Manufacturer": [{"id": 123, "value": "TBD"}]},
+        {"id": 5, "Part Number": "20-00005", "Revision": "A", "Manufacturer": [{"id": 77, "value": "TBD (Wheels)"}]},
         {"id": 4, "Part Number": "40-00004", "Revision": "A",
          "Manufacturer": [{"id": 5, "value": "TI"}, {"id": 6, "value": "ST"}], "External Part Number": "Y"},
     ]
@@ -286,6 +287,7 @@ def test_aml_proposals_use_to_review():
     assert by_item[1] == ["Approved"]
     assert by_item[2] == ["missing manufacturer"]   # not imported; problems finder
     assert by_item[3] == ["missing manufacturer"]
+    assert by_item[5] == ["missing manufacturer"]
     assert by_item[4] == ["To review", "To review"]
     relaxed = _propose_approved_manufacturers(bom, [], [], one_approved=False)
     assert [p["status"] for p in relaxed if p["item_id"] == 4] == ["Approved", "Approved"]

@@ -37,6 +37,8 @@ from app.baserow_client import (
     parse_toll_map,
     serialize_toll_map,
     _extract_lifecycle_state,
+    canonical_state_name,
+    state_name_variants,
     _lifecycle_state_rank
 )
 from app import backup_manager
@@ -71,15 +73,15 @@ def _legacy_token() -> str:
     return (_legacy_mcp_token if _legacy_mcp_token is not None else os.getenv("MCP_AUTH_TOKEN", "")).strip()
 
 
-def _mcp_auth_required(static_token: str) -> bool:
-    """A credential is required once either the shared token or any agent token exists."""
+def _mcp_tokens_configured(static_token: str) -> bool:
+    """Whether any credential exists that could open the MCP server (shared or per-agent token)."""
     if static_token:
         return True
     try:
         return auth.get_store().has_active_agent_tokens()
     except Exception:
-        logger.exception("Agent token store unavailable; requiring MCP authentication")
-        return True
+        logger.exception("Agent token store unavailable")
+        return False
 
 
 def _bearer(headers) -> Optional[str]:
@@ -100,83 +102,75 @@ def principal_for_tool_call(context) -> "auth.Principal":
     principal = auth.resolve_mcp_token(_bearer(headers), _legacy_token())
     if principal is not None:
         return principal
-    if not _mcp_auth_required(_legacy_token()):
-        return auth.ANONYMOUS
+    # Fail closed: over HTTP, a caller without a valid token has no role, even when no token
+    # has been configured yet.
     return auth.Principal(label="unauthenticated", role="", kind="anonymous")
 
 logger = logging.getLogger(__name__)
 
 class MCPAuthMiddleware(BaseHTTPMiddleware):
     """
-    Authentication middleware for ERA MCP Server.
-    Enforces Bearer token, X-API-Key, or URL query token authentication when MCP_AUTH_TOKEN is configured.
+    Authentication middleware for the ERA MCP server (SSE and StreamableHTTP).
+
+    Fail-closed: every request except /health, / and /.well-known/* needs a credential that is
+    an active per-agent token or the shared legacy MCP_AUTH_TOKEN. The credential may come as
+    a Bearer header, an X-API-Key header, or a ?token= / ?api_key= query parameter. When no
+    token is configured at all, every such request is refused with 401.
     """
     def __init__(self, app, token: Optional[str] = None, resource_metadata_url: Optional[str] = None):
         super().__init__(app)
         self.token = token.strip() if token else ""
         self.resource_metadata_url = resource_metadata_url
 
+    def _unauthorized(self):
+        challenge = (f'Bearer resource_metadata="{self.resource_metadata_url}"'
+                     if self.resource_metadata_url else "Bearer")
+        return JSONResponse(
+            {"error": "Unauthorized: Invalid or missing MCP authentication token"},
+            status_code=401,
+            headers={"WWW-Authenticate": challenge},
+        )
+
     async def dispatch(self, request, call_next):
         # 1. Exempt public paths
         if request.url.path.startswith("/.well-known/") or request.url.path in ("/health", "/"):
             return await call_next(request)
 
-        # We will extract any credential (X-API-Key, ?token, or Bearer)
+        # 2. Extract any credential (Bearer, X-API-Key, or ?token / ?api_key)
         provided_token = None
-
         auth_header = request.headers.get("Authorization")
         if auth_header and auth_header.startswith("Bearer "):
             provided_token = auth_header.split(" ", 1)[1].strip()
-        
         if not provided_token:
             api_key = request.headers.get("X-API-Key")
             if api_key:
                 provided_token = api_key.strip()
-                
         if not provided_token:
             query_token = request.query_params.get("token") or request.query_params.get("api_key")
             if query_token:
                 provided_token = query_token.strip()
 
-        auth_required = _mcp_auth_required(self.token)
+        # 3. Fail closed: no credential, or one that is neither an active agent token nor the
+        #    shared legacy token, is refused, including when no token is configured at all.
+        if not provided_token:
+            return self._unauthorized()
+        try:
+            principal = auth.resolve_mcp_token(provided_token, self.token)
+        except Exception:
+            logger.exception("Agent token store unavailable; refusing MCP request")
+            principal = None
+        if principal is None:
+            return self._unauthorized()
 
-        # If a credential is required but none was provided, reject immediately.
-        if auth_required and not provided_token:
-            challenge = f'Bearer resource_metadata="{self.resource_metadata_url}"' if self.resource_metadata_url else 'Bearer'
-            from starlette.responses import JSONResponse
-            return JSONResponse(
-                {"error": "Unauthorized: Invalid or missing MCP authentication token"},
-                status_code=401,
-                headers={"WWW-Authenticate": challenge}
-            )
+        # 4. Hand the credential on as a Bearer header, where tool calls read it.
+        if not auth_header or not auth_header.startswith("Bearer "):
+            headers = [(k, v) for k, v in request.scope["headers"] if k != b"authorization"]
+            headers.append((b"authorization", f"Bearer {provided_token}".encode()))
+            request.scope["headers"] = headers
 
-        # Reject a credential that is neither an active agent token nor the shared legacy token.
-        if (auth_required and not self.resource_metadata_url
-                and auth.resolve_mcp_token(provided_token, self.token) is None):
-            from starlette.responses import JSONResponse
-            return JSONResponse(
-                {"error": "Unauthorized: Invalid or missing MCP authentication token"},
-                status_code=401,
-                headers={"WWW-Authenticate": "Bearer"}
-            )
-                
-        if provided_token and not auth_header:
-            headers = dict(request.scope["headers"])
-            headers[b"authorization"] = f"Bearer {provided_token}".encode()
-            request.scope["headers"] = [(k, v) for k, v in headers.items()]
-            
         response = await call_next(request)
-        
-        # If response is 401, ensure we have the correct WWW-Authenticate header
-        if response.status_code == 401:
-            if self.resource_metadata_url:
-                challenge = f'Bearer resource_metadata="{self.resource_metadata_url}"'
-                # If there's already a WWW-Authenticate header, we don't strictly need to overwrite it unless it's missing the resource_metadata
-                if "WWW-Authenticate" not in response.headers or "resource_metadata" not in response.headers["WWW-Authenticate"]:
-                    response.headers["WWW-Authenticate"] = challenge
-            elif "WWW-Authenticate" not in response.headers:
-                response.headers["WWW-Authenticate"] = 'Bearer'
-                
+        if response.status_code == 401 and "WWW-Authenticate" not in response.headers:
+            response.headers["WWW-Authenticate"] = self._unauthorized().headers["WWW-Authenticate"]
         return response
 
 
@@ -208,10 +202,12 @@ def _install_token_redaction() -> None:
 def _log_auth_state(token: str) -> None:
     if token and token.strip():
         logger.info("MCP server authentication ENABLED (MCP_AUTH_TOKEN configured).")
+    elif _mcp_tokens_configured(""):
+        logger.info("MCP server authentication ENABLED (per-agent tokens configured).")
     else:
-        logger.warning(
-            "MCP server authentication is DISABLED: MCP_AUTH_TOKEN is not set, so anyone who can "
-            "reach this port can read and write the ERA database. Set MCP_AUTH_TOKEN to require a token."
+        logger.critical(
+            "MCP server has no token configured, so it refuses every request. Have an admin "
+            "create an agent token (POST /api/admin/agent-tokens), or set MCP_AUTH_TOKEN."
         )
 
 
@@ -1445,7 +1441,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
 
                 # Lifecycle state filter
                 state_name = _extract_lifecycle_state(it)
-                if lifecycle_state and lifecycle_state.lower() not in state_name.lower():
+                if lifecycle_state and canonical_state_name(lifecycle_state).lower() not in canonical_state_name(state_name).lower():
                     continue
 
                 # Text filter if short query
@@ -5269,8 +5265,7 @@ def create_mcp_sse_app(
         host=host,
         transport_security=sec
     )
-    if token and token.strip():
-        starlette_app.add_middleware(MCPAuthMiddleware, token=token.strip())
+    starlette_app.add_middleware(MCPAuthMiddleware, token=(token or "").strip())
     _log_auth_state(token)
     _install_token_redaction()
     return starlette_app

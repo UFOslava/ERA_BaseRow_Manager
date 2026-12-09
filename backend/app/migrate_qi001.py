@@ -687,7 +687,9 @@ def _propose_approved_manufacturers(bom_rows, manufacturers, existing, one_appro
         existing_keys.add((item_id, mfg_id, str(row.get("MPN") or "").strip().lower()))
 
     def is_tbd(mfg_id, name):
-        return mfg_id == 123 or str(name or "").strip().lower() in TBD_MANUFACTURER_NAMES
+        text = str(name or "").strip().lower()
+        # Same test as the problems finder's missing_manufacturer rule: any name starting "TBD".
+        return mfg_id == 123 or text in TBD_MANUFACTURER_NAMES or text.startswith("tbd")
 
     proposals = []
     for item in bom_rows:

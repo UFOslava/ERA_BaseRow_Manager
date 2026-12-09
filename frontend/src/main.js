@@ -1,5 +1,6 @@
 import { escapeHtml } from './escape.js';
 import { openRevisionDialog } from './revision-dialog.js';
+import { canonicalStateName, lookupByState } from './states.js';
 import { fetchBomTree, fetchTopLevelItems, fetchItem, updateItem, fetchScanStatus, getHealth, fetchRules, fetchManufacturers, uploadDatasheet, fetchFlatItems, searchItems, createAssembly, updateAssembly, deleteAssembly, createItem, duplicateItem, recategorizeItem, addItemRevision, fetchInstructionSets, fetchInstructionSetDetails, createInstructionStep, updateInstructionStep, deleteInstructionStep, reorderInstructionSteps, deleteInstructionSet, fetchQuickActionTemplates, fetchStates, fetchWiTemplates, fetchUoMs, exportWiDocument, checkGlobalAuthStatus } from './api.js';
 
 let rawTree = [];
@@ -218,7 +219,7 @@ let disabledStates = new Set();
 
 let STATE_COLORS = {
   "Production Use": "#00FF00",
-  "Engineerig Use": "hsl(210, 75%, 50%)",
+  "Engineering Use": "hsl(210, 75%, 50%)",
   "Unknown": "hsl(0, 0%, 60%)",
   "Finish Stock (Use Up)": "hsl(38, 95%, 50%)",
   "EOL": "hsl(25, 75%, 45%)",
@@ -239,7 +240,7 @@ function getItemState(item) {
 
 function getStateColor(stateName) {
   if (!stateName) return STATE_COLORS['Unknown'] || '#8e9095';
-  return STATE_COLORS[stateName] || STATE_COLORS['Unknown'] || '#8e9095';
+  return lookupByState(STATE_COLORS, stateName) || STATE_COLORS['Unknown'] || '#8e9095';
 }
 
 function applyRevisionTagStateColor(tag, stateName, isActive = false) {
@@ -1340,7 +1341,7 @@ async function showItemPage(itemId) {
           displayState = String(stateObj);
         }
       }
-      itemState.textContent = displayState;
+      itemState.textContent = canonicalStateName(displayState);
     }
     
     if (itemNotes) itemNotes.textContent = item["Notes"] || 'No notes available.';
@@ -1390,7 +1391,7 @@ async function showItemPage(itemId) {
       description: item["Item description"] || '',
       source: item["Source URL"] || '',
       externalPn: item["External Part Number"] || '',
-      state: originalState,
+      state: canonicalStateName(originalState),
       manufacturerId: (item["Manufacturer"] && item["Manufacturer"].length > 0) ? item["Manufacturer"][0].id : '',
       purchaseUoM: purUoMId,
       consumptionUoM: conUoMId,
@@ -2263,12 +2264,12 @@ function renderTreeTable() {
     textSpan.textContent = node.description || '';
     
     const stateName = node.state || 'Unknown';
-    const stateColor = STATE_COLORS[stateName] || STATE_COLORS['Unknown'];
+    const stateColor = lookupByState(STATE_COLORS, stateName) || STATE_COLORS['Unknown'];
     const stateDot = document.createElement('span');
     stateDot.className = 'category-color-dot';
     stateDot.style.backgroundColor = stateColor;
     stateDot.style.flexShrink = '0';
-    stateDot.title = `Status: ${stateName === 'Engineerig Use' ? 'Engineering Use' : stateName}`;
+    stateDot.title = `Status: ${canonicalStateName(stateName)}`;
     
     descCol.appendChild(toggleSpan);
     descCol.appendChild(stateDot);
@@ -2587,12 +2588,12 @@ function renderFlatBomRow(item) {
   descCol.style.paddingLeft = '0px';
 
   const stateName = item.state || 'Unknown';
-  const stateColor = STATE_COLORS[stateName] || STATE_COLORS['Unknown'];
+  const stateColor = lookupByState(STATE_COLORS, stateName) || STATE_COLORS['Unknown'];
   const stateDot = document.createElement('span');
   stateDot.className = 'category-color-dot';
   stateDot.style.backgroundColor = stateColor;
   stateDot.style.flexShrink = '0';
-  stateDot.title = `Status: ${stateName === 'Engineerig Use' ? 'Engineering Use' : stateName}`;
+  stateDot.title = `Status: ${canonicalStateName(stateName)}`;
 
   const textSpan = document.createElement('span');
   textSpan.className = 'node-text';
@@ -3089,7 +3090,7 @@ function renderDrawerStates() {
     colorDot.className = 'category-color-dot';
     colorDot.style.backgroundColor = color;
     
-    const nameText = document.createTextNode(stateName === 'Engineerig Use' ? 'Engineering Use' : stateName);
+    const nameText = document.createTextNode(canonicalStateName(stateName));
     
     label.appendChild(colorDot);
     label.appendChild(nameText);

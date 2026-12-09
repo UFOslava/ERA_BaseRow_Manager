@@ -167,6 +167,31 @@ def normalize_uploaded_file(filename, content, content_type):
         logger.warning(f"Could not convert uploaded image {filename} to PNG, uploading original: {e}")
         return filename, content, content_type
 
+# The Engineering lifecycle state was stored in Baserow as "Engineerig Use" (a typo).
+# Code uses the correct spelling and accepts the old one wherever a state name is read or
+# looked up, so it works before and after the state row is renamed in Baserow.
+ENGINEERING_USE = "Engineering Use"
+LEGACY_ENGINEERING_USE = "Engineerig Use"
+
+
+def state_name_variants(name) -> list:
+    """The spellings a state name may be stored under: the name itself, plus the other
+    spelling of Engineering Use."""
+    s = "" if name is None else str(name).strip()
+    low = s.lower()
+    if low == ENGINEERING_USE.lower():
+        return [s, LEGACY_ENGINEERING_USE]
+    if low == LEGACY_ENGINEERING_USE.lower():
+        return [s, ENGINEERING_USE]
+    return [s]
+
+
+def canonical_state_name(name) -> str:
+    """The state name with the old Engineering Use spelling corrected."""
+    s = "" if name is None else str(name).strip()
+    return ENGINEERING_USE if s.lower() == LEGACY_ENGINEERING_USE.lower() else s
+
+
 def _extract_lifecycle_state(item: dict) -> str:
     state_val = item.get("State")
     if isinstance(state_val, list) and len(state_val) > 0:
@@ -277,8 +302,8 @@ def evaluate_condition(row, condition, is_in_assembly=False, has_children=False,
         else:
             actual_value = raw_val if raw_val is not None else ""
             
-    actual_value_str = str(actual_value).strip().lower() if actual_value is not None else ""
-    expected_value_str = str(expected_value).strip().lower() if expected_value is not None else ""
+    actual_value_str = canonical_state_name(actual_value).lower() if actual_value is not None else ""
+    expected_value_str = canonical_state_name(expected_value).lower() if expected_value is not None else ""
     
     if operator in ("is_empty", "empty"):
         return actual_value is None or actual_value_str == ""
@@ -993,6 +1018,20 @@ class BaserowClient:
         except Exception as e:
             logger.error(f"Error loading states from Baserow: {e}", exc_info=True)
         return self.states_map
+
+    def resolve_state_name(self, state_name):
+        """The key in states_map for a state name (case-insensitive, either spelling of
+        Engineering Use), or None if the state is unknown."""
+        if not state_name:
+            return None
+        for variant in state_name_variants(state_name):
+            if variant in self.states_map:
+                return variant
+        wanted = {v.lower() for v in state_name_variants(state_name)}
+        for k in self.states_map:
+            if k.lower() in wanted:
+                return k
+        return None
 
     def get_state_id(self, state_name):
         if not state_name:

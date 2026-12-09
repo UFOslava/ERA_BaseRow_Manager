@@ -380,7 +380,15 @@ def test_principal_for_tool_call():
     _, token = auth.get_store().create_agent_token("bot", "editor", expires=None)
     assert principal_for_tool_call(_ctx(token)).label == "agent:bot"
     assert principal_for_tool_call(None).label == "local"
-    assert principal_for_tool_call(_ctx("bogus")).role == ""   # tokens exist, so unknown is refused
+    assert principal_for_tool_call(_ctx("bogus")).role == ""   # unknown token: no role
+
+
+def test_principal_for_tool_call_without_any_token_has_no_role():
+    from app.mcp_server import principal_for_tool_call
+    ctx = MagicMock()
+    ctx.headers = {}
+    principal = principal_for_tool_call(ctx)
+    assert principal.role == "" and principal.label == "unauthenticated"
 
 
 def test_viewer_agent_cannot_call_a_write_tool():
@@ -435,12 +443,29 @@ def test_mcp_http_accepts_agent_and_legacy_tokens_and_refuses_others():
     assert c.post("/mcp").status_code == 401
 
 
-def test_mcp_http_needs_a_token_once_agent_tokens_exist_even_without_the_shared_one():
+def test_mcp_http_fails_closed_when_no_token_is_configured():
     c = _mcp_http("")
-    assert c.post("/mcp").status_code == 200            # nothing configured: open, as before
+    assert c.post("/mcp").status_code == 401            # nothing configured: refused
+    assert c.post("/mcp", headers={"Authorization": "Bearer anything"}).status_code == 401
+    assert c.post("/mcp?token=").status_code == 401
+    # An agent token created while the server runs works at once, without a restart.
     _, token = auth.get_store().create_agent_token("bot", "viewer", expires=None)
     assert c.post("/mcp").status_code == 401
     assert c.post("/mcp", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    assert c.post("/mcp", headers={"X-API-Key": token}).status_code == 200
+
+
+def test_mcp_http_refuses_when_the_token_store_fails():
+    c = _mcp_http("")
+    with patch("app.auth.get_store", side_effect=RuntimeError("db locked")):
+        assert c.post("/mcp", headers={"Authorization": "Bearer x"}).status_code == 401
+
+
+def test_mcp_http_header_spoofing_with_x_api_key_is_rewritten():
+    """A bad Authorization scheme plus a valid X-API-Key passes on only the valid token."""
+    _, token = auth.get_store().create_agent_token("bot", "viewer", expires=None)
+    c = _mcp_http("")
+    assert c.post("/mcp", headers={"Authorization": "Basic Zm9v", "X-API-Key": token}).status_code == 200
 
 
 def test_revoked_agent_token_is_refused_over_http():
@@ -448,3 +473,17 @@ def test_revoked_agent_token_is_refused_over_http():
     agent, token = store.create_agent_token("bot", "viewer", expires=None)
     store.revoke_agent_token(agent.id)
     assert _mcp_http("shared-secret").post("/mcp", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+
+
+def test_mcp_http_stays_closed_after_every_agent_token_expires_or_is_revoked():
+    """With MCP_AUTH_TOKEN removed, expired or revoked agent tokens must not reopen the server."""
+    import time as _time
+    store = auth.get_store()
+    _, expired = store.create_agent_token("old", "editor", expires=_time.time() - 1)
+    agent, revoked = store.create_agent_token("gone", "editor", expires=None)
+    store.revoke_agent_token(agent.id)
+    assert not store.has_active_agent_tokens()
+    c = _mcp_http("")
+    assert c.post("/mcp").status_code == 401
+    assert c.post("/mcp", headers={"Authorization": f"Bearer {expired}"}).status_code == 401
+    assert c.post("/mcp", headers={"Authorization": f"Bearer {revoked}"}).status_code == 401

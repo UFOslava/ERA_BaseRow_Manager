@@ -464,7 +464,7 @@ const PROBLEM_FIELD_CONFIGS = {
     label: 'State',
     options: [
       { value: 'Production Use', label: 'Production Use' },
-      { value: 'Engineerig Use', label: 'Engineering Use' },
+      { value: 'Engineering Use', label: 'Engineering Use' },
       { value: 'Unknown', label: 'Unknown' },
       { value: 'Finish Stock (Use Up)', label: 'Finish Stock (Use Up)' },
       { value: 'EOL', label: 'EOL' },
@@ -808,8 +808,9 @@ function buildRuleUI(node, parentGroup = null, onUpdate, definitionId = null) {
       if (node.value !== undefined && node.value !== null && node.value !== '') {
         if (currentConfig.options.some(o => o.value === node.value)) {
           valSelect.value = node.value;
-        } else if (node.value === 'Engineering Use' && currentConfig.options.some(o => o.value === 'Engineerig Use')) {
-          valSelect.value = 'Engineerig Use';
+        } else if (node.value === 'Engineerig Use' && currentConfig.options.some(o => o.value === 'Engineering Use')) {
+          // Rules saved before the spelling fix still carry the old value.
+          valSelect.value = 'Engineering Use';
         } else {
           const customOpt = document.createElement('option');
           customOpt.value = node.value;
