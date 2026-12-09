@@ -1,17 +1,24 @@
 import { escapeHtml } from './escape.js';
 import { canonicalStateName, lookupByState } from './states.js';
 import { fetchBomTree, fetchTopLevelItems, fetchItem, updateItem, fetchScanStatus, getHealth, fetchRules, fetchManufacturers, uploadDatasheet, fetchFlatItems, searchItems, createAssembly, updateAssembly, deleteAssembly, createItem, duplicateItem, recategorizeItem, addItemRevision, fetchInstructionSets, fetchInstructionSetDetails, createInstructionStep, updateInstructionStep, deleteInstructionStep, reorderInstructionSteps, deleteInstructionSet, fetchQuickActionTemplates, fetchStates, fetchWiTemplates, fetchUoMs, exportWiDocument, checkGlobalAuthStatus } from './api.js';
+import {
+  rawTree, filteredTree, searchQuery, isExplicitSearch, searchMode, expandedNodes,
+  autoExpandedNodes, retryCountdownInterval, isBusy, currentParentItemDetails, currentItemId, currentItem,
+  originalData, currentDatasheets, currentImages, currentGalleryIndex, allItems, isFlatItemsLoaded,
+  uoms, manufacturers, currentInstructionParentId, currentInstructionSetIndex, currentInstructionSteps, currentInstructionComparison,
+  editingStepId, stepPhotoUpload, insertStepAtIndex, currentActionItems, currentToolSlots, scanPollingInterval,
+  categoryRules, disabledCategories, disabledStates, STATE_COLORS, DEFAULT_STATE_FILTER, isDefaultMode,
+  topLevelOffset, topLevelTotal, topLevelBatch, filterHasParents, filterHasChildren, currentViewMode,
+  parentCountsMap, itemHasChildrenSet, problemsCountMap, setRawTree, setFilteredTree, setSearchQuery,
+  setIsExplicitSearch, setSearchMode, setExpandedNodes, setAutoExpandedNodes, setRetryCountdownInterval, setIsBusy,
+  setCurrentParentItemDetails, setCurrentItemId, setCurrentItem, setOriginalData, setCurrentDatasheets, setCurrentImages,
+  setCurrentGalleryIndex, setAllItems, setIsFlatItemsLoaded, setUoms, setManufacturers, setCurrentInstructionParentId,
+  setCurrentInstructionSetIndex, setCurrentInstructionSteps, setCurrentInstructionComparison, setEditingStepId, setStepPhotoUpload, setInsertStepAtIndex,
+  setCurrentActionItems, setCurrentToolSlots, setScanPollingInterval, setCategoryRules, setDisabledCategories, setDisabledStates,
+  setSTATE_COLORS, setIsDefaultMode, setTopLevelOffset, setTopLevelTotal, setTopLevelBatch, setFilterHasParents,
+  setFilterHasChildren, setCurrentViewMode, setParentCountsMap, setItemHasChildrenSet, setProblemsCountMap
+} from './explorer/state.js';
 
-let rawTree = [];
-let filteredTree = [];
-let searchQuery = '';
-let isExplicitSearch = false;
-let searchMode = 'all'; // 'all' = every token must match, 'any' = at least one token must match
-let expandedNodes = new Set();
-let autoExpandedNodes = new Set();
-let retryCountdownInterval = null;
-let isBusy = false;
-let currentParentItemDetails = null;
 
 /**
  * Show a spinner on a button while an async operation runs.
@@ -35,45 +42,18 @@ function setButtonLoading(btn, loadingHtml = '<i class="fa-solid fa-spinner fa-s
  */
 async function withBusy(btn, fn, loadingHtml) {
   if (isBusy) return;
-  isBusy = true;
+  setIsBusy(true);
   document.body.classList.add('ui-busy');
   const restore = setButtonLoading(btn, loadingHtml);
   try {
     return await fn();
   } finally {
     restore();
-    isBusy = false;
+    setIsBusy(false);
     document.body.classList.remove('ui-busy');
   }
 }
 
-let currentItemId = null;
-let currentItem = null;
-let originalData = {
-  description: '',
-  source: '',
-  externalPn: '',
-  state: 'Unknown',
-  manufacturerId: '',
-  price: null,
-  lotSize: 1,
-  unitPrice: null,
-  purchaseUoM: '',
-  consumptionUoM: '',
-  sourcedBy: 'TBD',
-  notes: '',
-  blackbox: false,
-  purchaseKit: false,
-  datasheets: [],
-  images: []
-};
-let currentDatasheets = [];
-let currentImages = [];
-let currentGalleryIndex = 0;
-let allItems = [];
-let isFlatItemsLoaded = false;
-let uoms = [];
-let manufacturers = [];
 
 let bomExplorerView = document.getElementById('bom-explorer-view');
 let itemDetailsView = document.getElementById('item-details-view');
@@ -186,15 +166,6 @@ const actionItemsListContainer = document.getElementById('action-items-list-cont
 const btnAddToolItem = document.getElementById('btn-add-tool-item');
 const toolsListContainer = document.getElementById('tools-list-container');
 
-let currentInstructionParentId = null;
-let currentInstructionSetIndex = 1;
-let currentInstructionSteps = [];
-let currentInstructionComparison = [];
-let editingStepId = null;
-let stepPhotoUpload = [];
-let insertStepAtIndex = null;
-let currentActionItems = [];
-let currentToolSlots = [];
 
 // Item Picker Modal DOM variables
 const itemPickerModal = document.getElementById('item-picker-modal');
@@ -211,19 +182,7 @@ let filterDrawer = document.getElementById('filter-drawer');
 let btnCloseDrawer = document.getElementById('btn-close-drawer');
 let drawerOverlay = document.getElementById('drawer-overlay');
 
-let scanPollingInterval = null;
-let categoryRules = {};
-let disabledCategories = new Set();
-let disabledStates = new Set();
 
-let STATE_COLORS = {
-  "Production Use": "#00FF00",
-  "Engineering Use": "hsl(210, 75%, 50%)",
-  "Unknown": "hsl(0, 0%, 60%)",
-  "Finish Stock (Use Up)": "hsl(38, 95%, 50%)",
-  "EOL": "hsl(25, 75%, 45%)",
-  "Do Not Use (Discard)": "hsl(355, 80%, 50%)"
-};
 
 function getItemState(item) {
   if (!item) return 'Unknown';
@@ -335,28 +294,17 @@ function handleLotSizeInput() {
 }
 
 // Default view state — paginated top-level production items
-const DEFAULT_STATE_FILTER = 'Production Use';
-let isDefaultMode = true;  // true = showing the default paginated view
-let topLevelOffset = 0;
-let topLevelTotal = 0;
-let topLevelBatch = 50;
-let filterHasParents = null;  // null=any, true=must have parents, false=must NOT have parents
-let filterHasChildren = null; // null=any, true=must have children, false=must NOT have children
 
-let currentViewMode = 'nested'; // 'nested' or 'flat'
-let parentCountsMap = new Map(); // itemId -> Set of parentIds
-let itemHasChildrenSet = new Set(); // itemId
-let problemsCountMap = new Map(); // itemId -> problems_count
 
 function getViewMode() { return currentViewMode; }
 
 function setViewMode(mode, triggerRender = true) {
-  currentViewMode = mode;
+  setCurrentViewMode(mode);
   updateViewModeUI();
   if (triggerRender) {
     if (currentViewMode === 'flat') {
       if (allItems.length === 0 && isDefaultMode) {
-        isDefaultMode = false;
+        setIsDefaultMode(false);
         refreshData();
       } else {
         renderFlatBomTable();
@@ -698,14 +646,14 @@ async function init() {
     searchInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.keyCode === 13 || e.which === 13) {
         const val = (e.target && typeof e.target.value === 'string' ? e.target.value : (searchInput ? searchInput.value : '')).toLowerCase().trim();
-        searchQuery = val;
+        setSearchQuery(val);
         if (val.length > 0) {
-          isExplicitSearch = true;
+          setIsExplicitSearch(true);
           setViewMode('flat', false);
           refreshData();
         } else {
           // Cleared — stay in Flat BOM view if already in flat mode
-          isExplicitSearch = false;
+          setIsExplicitSearch(false);
           if (currentViewMode === 'flat') {
             renderFlatBomTable();
           } else {
@@ -726,7 +674,7 @@ async function init() {
   if (btnSearchMode) {
     btnSearchMode.textContent = 'ALL';
     btnSearchMode.addEventListener('click', () => {
-      searchMode = searchMode === 'all' ? 'any' : 'all';
+      setSearchMode(searchMode === 'all' ? 'any' : 'all');
       btnSearchMode.textContent = searchMode.toUpperCase();
       btnSearchMode.classList.toggle('active', searchMode === 'any');
       // Re-apply filter on the currently loaded tree/flat items without re-fetching
@@ -1267,7 +1215,7 @@ export function updateHeaderScrollState() {
 }
 
 function showExplorerPage() {
-  currentItemId = null;
+  setCurrentItemId(null);
   if (itemDetailsView) itemDetailsView.style.display = 'none';
   if (bomExplorerView) bomExplorerView.style.display = 'block';
   document.title = 'ERA BOM Explorer';
@@ -1276,7 +1224,7 @@ function showExplorerPage() {
 }
 
 async function showItemPage(itemId) {
-  currentItemId = itemId;
+  setCurrentItemId(itemId);
   if (bomExplorerView) bomExplorerView.style.display = 'none';
   if (itemDetailsView) itemDetailsView.style.display = 'block';
   
@@ -1293,7 +1241,7 @@ async function showItemPage(itemId) {
 
   try {
     const item = await fetchItem(itemId);
-    currentItem = item;
+    setCurrentItem(item);
     if (item && item.id) {
       const idx = allItems.findIndex(i => i.id === item.id);
       if (idx >= 0) allItems[idx] = { ...allItems[idx], ...item };
@@ -1385,7 +1333,7 @@ async function showItemPage(itemId) {
     const purUoMId = (item["Purchase UoM"] && item["Purchase UoM"].length > 0) ? item["Purchase UoM"][0].id : defaultUomId;
     const conUoMId = (item["Consumption UoM"] && item["Consumption UoM"].length > 0) ? item["Consumption UoM"][0].id : defaultUomId;
 
-    originalData = {
+    setOriginalData({
       fullPn: item["Full PN"] || item["Part Number"] || 'N/A',
       description: item["Item description"] || '',
       source: item["Source URL"] || '',
@@ -1402,7 +1350,7 @@ async function showItemPage(itemId) {
       purchaseKit: !!item["Purchase Kit"],
       datasheets: item["Datasheet"] || [],
       images: item["Image"] || []
-    };
+    });
     
     if (inputDescription) inputDescription.value = originalData.description;
     if (inputSource) inputSource.value = originalData.source;
@@ -1437,10 +1385,10 @@ async function showItemPage(itemId) {
     if (inputBlackbox) inputBlackbox.checked = originalData.blackbox;
     if (inputPurchaseKit) inputPurchaseKit.checked = originalData.purchaseKit;
     
-    currentDatasheets = [...(originalData.datasheets || [])];
+    setCurrentDatasheets([...(originalData.datasheets || [])]);
     renderDatasheetsList();
     
-    currentImages = [...(originalData.images || [])];
+    setCurrentImages([...(originalData.images || [])]);
     renderGallery();
     
     renderRevisionTags(item);
@@ -1504,10 +1452,10 @@ function revertChanges() {
   if (headerItemDesc) headerItemDesc.textContent = originalData.description || 'No description';
   document.title = `${originalData.fullPn || 'N/A'} - ${originalData.description || 'No description'}`;
 
-  currentDatasheets = [...(originalData.datasheets || [])];
+  setCurrentDatasheets([...(originalData.datasheets || [])]);
   renderDatasheetsList();
   
-  currentImages = [...(originalData.images || [])];
+  setCurrentImages([...(originalData.images || [])]);
   renderGallery();
   
   checkChanges();
@@ -1554,7 +1502,7 @@ async function saveChanges() {
         "Purchase Kit": inputPurchaseKit ? inputPurchaseKit.checked : false
       });
 
-      originalData = {
+      setOriginalData({
         description: descVal,
         source: srcVal,
         externalPn: extPnVal,
@@ -1570,7 +1518,7 @@ async function saveChanges() {
         purchaseKit: inputPurchaseKit ? inputPurchaseKit.checked : false,
         datasheets: [...currentDatasheets],
         images: [...currentImages]
-      };
+      });
 
       checkChanges();
       showToast('Item saved successfully.');
@@ -1606,15 +1554,15 @@ async function checkBackendHealth() {
 
 async function loadDefaultView(reset = false) {
   if (currentViewMode === 'flat') {
-    isDefaultMode = false;
+    setIsDefaultMode(false);
     await refreshData();
     return;
   }
   if (reset) {
-    topLevelOffset = 0;
-    topLevelTotal = 0;
-    rawTree = [];
-    filteredTree = [];
+    setTopLevelOffset(0);
+    setTopLevelTotal(0);
+    setRawTree([]);
+    setFilteredTree([]);
   }
 
   const activeTreeContainer = document.getElementById('tree-container') || treeContainer;
@@ -1645,8 +1593,8 @@ async function loadDefaultView(reset = false) {
         fetchStates().catch(() => null),
         fetchUoMs().catch(() => [])
       ]);
-      categoryRules = rulesData || {};
-      uoms = uomsData || [];
+      setCategoryRules(rulesData || {});
+      setUoms(uomsData || []);
       if (statesData && Object.keys(statesData).length > 0) {
         Object.keys(STATE_COLORS).forEach(k => delete STATE_COLORS[k]);
         Object.entries(statesData).forEach(([name, info]) => {
@@ -1672,7 +1620,7 @@ async function loadDefaultView(reset = false) {
     updateFilterBadge();
 
     const data = await fetchTopLevelItems(DEFAULT_STATE_FILTER, topLevelOffset, topLevelBatch);
-    topLevelTotal = data.total || 0;
+    setTopLevelTotal(data.total || 0);
     const newNodes = (data.items || []).map(item => ({
       ...item,
       revision: item.revision || item["Revision"] || '',
@@ -1682,9 +1630,9 @@ async function loadDefaultView(reset = false) {
     }));
 
     // Append the new batch to rawTree
-    rawTree = [...rawTree, ...newNodes];
-    filteredTree = applyStructuralFilter(rawTree);
-    topLevelOffset += newNodes.length;
+    setRawTree([...rawTree, ...newNodes]);
+    setFilteredTree(applyStructuralFilter(rawTree));
+    setTopLevelOffset(topLevelOffset + (newNodes.length));
 
     renderTreeTable();
     renderBatchButton();
@@ -1730,7 +1678,7 @@ function renderBatchButton() {
 async function refreshData() {
   if (retryCountdownInterval) {
     clearInterval(retryCountdownInterval);
-    retryCountdownInterval = null;
+    setRetryCountdownInterval(null);
   }
 
   const isFilterActive = disabledCategories.size > 0 || disabledStates.size > 0;
@@ -1745,21 +1693,21 @@ async function refreshData() {
   if (currentViewMode === 'nested') {
     if (!isFilterActive && !isSearchActive) {
       // No filter at all — switch to default mode and load first batch
-      isDefaultMode = true;
+      setIsDefaultMode(true);
       await loadDefaultView(true);
       return;
     }
 
     if (isOnlyDefaultStateActive && filterHasParents === null && filterHasChildren === null) {
       // Pure default mode — use paginated top-level endpoint
-      isDefaultMode = true;
+      setIsDefaultMode(true);
       await loadDefaultView(true);
       return;
     }
   }
 
   // Flat BOM mode OR any custom active filter/search in nested mode — use full tree
-  isDefaultMode = false;
+  setIsDefaultMode(false);
 
   const loadingToast = showLoadingToast('Loading BOM data from Baserow...', 20);
   const activeTreeContainer = document.getElementById('tree-container') || treeContainer;
@@ -1788,13 +1736,13 @@ async function refreshData() {
         return [];
       })
     ]);
-    uoms = uomsData || [];
+    setUoms(uomsData || []);
 
     if (loadingToast) loadingToast.updateProgress(75, 'Rendering BOM tree...');
 
-    allItems = flatData || [];
-    isFlatItemsLoaded = true;
-    categoryRules = rulesData || {};
+    setAllItems(flatData || []);
+    setIsFlatItemsLoaded(true);
+    setCategoryRules(rulesData || {});
     if (statesData && Object.keys(statesData).length > 0) {
       Object.keys(STATE_COLORS).forEach(k => delete STATE_COLORS[k]);
       Object.entries(statesData).forEach(([name, info]) => {
@@ -1802,7 +1750,7 @@ async function refreshData() {
       });
     }
     
-    rawTree = sortTreeNodesRecursively(treeData);
+    setRawTree(sortTreeNodesRecursively(treeData));
     updateProblemsCountMap(rawTree);
     updateParentCounts(rawTree);
     updateChildrenSet(rawTree);
@@ -1839,21 +1787,21 @@ async function refreshData() {
         let count = 10;
         const btnText = retryBtn.querySelector('span');
         
-        retryCountdownInterval = setInterval(() => {
+        setRetryCountdownInterval(setInterval(() => {
           count--;
           if (count <= 0) {
             clearInterval(retryCountdownInterval);
-            retryCountdownInterval = null;
+            setRetryCountdownInterval(null);
             refreshData();
           } else {
             if (btnText) btnText.textContent = `Refresh (${count}s)`;
           }
-        }, 1000);
+        }, 1000));
         
         retryBtn.addEventListener('click', () => {
           if (retryCountdownInterval) {
             clearInterval(retryCountdownInterval);
-            retryCountdownInterval = null;
+            setRetryCountdownInterval(null);
           }
           refreshData();
         });
@@ -1868,14 +1816,14 @@ async function startPollingIfScanning() {
   try {
     const statusObj = await fetchScanStatus();
     if (statusObj && (statusObj.status === 'running' || statusObj.status === 'pending')) {
-      scanPollingInterval = setInterval(async () => {
+      setScanPollingInterval(setInterval(async () => {
         const checkStatus = await fetchScanStatus();
         if (checkStatus.status === 'completed' || checkStatus.status === 'failed') {
           clearInterval(scanPollingInterval);
-          scanPollingInterval = null;
+          setScanPollingInterval(null);
           refreshDataSilent();
         }
-      }, 3000);
+      }, 3000));
     }
   } catch (err) {
     console.error('Error starting scanner polling:', err);
@@ -1913,17 +1861,17 @@ async function refreshDataSilent() {
         return [];
       })
     ]);
-    uoms = uomsData || [];
-    allItems = flatData || [];
-    isFlatItemsLoaded = true;
-    categoryRules = rulesData || {};
+    setUoms(uomsData || []);
+    setAllItems(flatData || []);
+    setIsFlatItemsLoaded(true);
+    setCategoryRules(rulesData || {});
     if (statesData && Object.keys(statesData).length > 0) {
       Object.keys(STATE_COLORS).forEach(k => delete STATE_COLORS[k]);
       Object.entries(statesData).forEach(([name, info]) => {
         STATE_COLORS[name] = info.color || "#8e9095";
       });
     }
-    rawTree = sortTreeNodesRecursively(treeData);
+    setRawTree(sortTreeNodesRecursively(treeData));
     updateProblemsCountMap(rawTree);
     updateParentCounts(rawTree);
     updateChildrenSet(rawTree);
@@ -1941,13 +1889,10 @@ function handleSearch(e) {
 }
 
 function getSearchMode() { return searchMode; }
-function setSearchMode(mode) { searchMode = mode; }
 
 function getFilterHasParents() { return filterHasParents; }
-function setFilterHasParents(val) { filterHasParents = val; }
 
 function getFilterHasChildren() { return filterHasChildren; }
-function setFilterHasChildren(val) { filterHasChildren = val; }
 
 function applyFilterAndRender() {
   if (currentViewMode === 'flat') {
@@ -1963,7 +1908,7 @@ function applyFilterAndRender() {
       result.push(filtered);
     }
   });
-  filteredTree = sortTreeNodesRecursively(applyStructuralFilter(result));
+  setFilteredTree(sortTreeNodesRecursively(applyStructuralFilter(result)));
   
   renderTreeTable();
 }
@@ -3126,8 +3071,8 @@ function renderDrawerStructural() {
   container.innerHTML = '';
 
   const options = [
-    { label: 'Has Children', key: 'filterHasChildren', getter: () => filterHasChildren, setter: v => { filterHasChildren = v; } },
-    { label: 'Has Parents',  key: 'filterHasParents',  getter: () => filterHasParents,  setter: v => { filterHasParents = v; } }
+    { label: 'Has Children', key: 'filterHasChildren', getter: () => filterHasChildren, setter: v => { setFilterHasChildren(v); } },
+    { label: 'Has Parents',  key: 'filterHasParents',  getter: () => filterHasParents,  setter: v => { setFilterHasParents(v); } }
   ];
 
   options.forEach(({ label, getter, setter }) => {
@@ -3166,7 +3111,7 @@ function renderDrawerStructural() {
         refresh();
         updateFilterBadge();
         if (isDefaultMode) {
-          filteredTree = applyStructuralFilter(rawTree);
+          setFilteredTree(applyStructuralFilter(rawTree));
           renderTreeTable();
           renderBatchButton();
         } else {
@@ -3203,7 +3148,7 @@ function updateFilterBadge() {
 async function ensureManufacturersLoaded() {
   if (manufacturers.length > 0) return;
   try {
-    manufacturers = await fetchManufacturers();
+    setManufacturers(await fetchManufacturers());
     populateManufacturersDropdown();
   } catch (err) {
     console.error("Failed to load manufacturers:", err);
@@ -3214,7 +3159,7 @@ async function ensureUoMsLoaded() {
   if (uoms && uoms.length > 0) return;
   try {
     const data = await fetchUoMs();
-    uoms = data || [];
+    setUoms(data || []);
   } catch (err) {
     console.error("Failed to load UoMs:", err);
   }
@@ -3410,7 +3355,7 @@ function renderGallery() {
 
 function openGalleryOverlay(index) {
   if (currentImages.length === 0) return;
-  currentGalleryIndex = index;
+  setCurrentGalleryIndex(index);
   const overlay = document.getElementById('gallery-overlay');
   const img = document.getElementById('gallery-overlay-img');
   if (!overlay || !img) return;
@@ -3430,7 +3375,7 @@ function closeGalleryOverlay() {
 
 function navigateGallery(direction) {
   if (currentImages.length === 0) return;
-  currentGalleryIndex = (currentGalleryIndex + direction + currentImages.length) % currentImages.length;
+  setCurrentGalleryIndex((currentGalleryIndex + direction + currentImages.length) % currentImages.length);
   const img = document.getElementById('gallery-overlay-img');
   if (img) {
     img.src = currentImages[currentGalleryIndex].url;
@@ -3554,8 +3499,8 @@ async function ensureAllItemsLoaded(force = false) {
     if (data && Array.isArray(data)) {
       const existingMap = new Map((allItems || []).map(i => [i.id, i]));
       data.forEach(item => existingMap.set(item.id, item));
-      allItems = Array.from(existingMap.values());
-      isFlatItemsLoaded = true;
+      setAllItems(Array.from(existingMap.values()));
+      setIsFlatItemsLoaded(true);
     }
   } catch (err) {
     console.error("Failed to load all items:", err);
@@ -3566,7 +3511,7 @@ async function ensureRulesLoaded() {
   if (Object.keys(categoryRules).length > 0) return;
   try {
     const rules = await fetchRules();
-    categoryRules = rules || {};
+    setCategoryRules(rules || {});
   } catch (err) {
     console.error("Failed to load category rules:", err);
   }
@@ -3798,19 +3743,19 @@ function renderRevisionTags(currentItem) {
     e.preventDefault();
     if (isBusy) return;
     const restoreTag = setButtonLoading(addTag, '⏳');
-    isBusy = true;
+    setIsBusy(true);
     document.body.classList.add('ui-busy');
     try {
       showToast('Creating new revision...');
       const newItem = await addItemRevision(currentItem.id);
       showToast(`Revision ${newItem.Revision || ''} created!`);
-      isFlatItemsLoaded = false;
+      setIsFlatItemsLoaded(false);
       navigateToItem(newItem.id);
     } catch (err) {
       showToast(`Failed to create revision: ${err.message}`, 'error');
       restoreTag();
     } finally {
-      isBusy = false;
+      setIsBusy(false);
       document.body.classList.remove('ui-busy');
     }
   });
@@ -4080,7 +4025,7 @@ async function handleConfirmRecategorize() {
         setTimeout(() => { modal.style.display = 'none'; }, 300);
       }
 
-      isFlatItemsLoaded = false;
+      setIsFlatItemsLoaded(false);
       window.location.hash = `#/item/${result.id}`;
     } catch (err) {
       showToast(`Recategorize failed: ${err.message}`, 'error');
@@ -5018,8 +4963,8 @@ async function loadInstructionSetsForItem(parentId) {
 }
 
 async function openAssemblyInstructionsView(parentId, setIndex) {
-  currentInstructionParentId = parentId;
-  currentInstructionSetIndex = setIndex;
+  setCurrentInstructionParentId(parentId);
+  setCurrentInstructionSetIndex(setIndex);
 
   if (bomExplorerView) bomExplorerView.style.display = 'none';
   if (itemDetailsView) itemDetailsView.style.display = 'none';
@@ -5029,7 +4974,7 @@ async function openAssemblyInstructionsView(parentId, setIndex) {
   if (instructionsSetTitleBadge) instructionsSetTitleBadge.textContent = `Set ${setIndex}`;
 
   try {
-    currentParentItemDetails = await fetchItem(parentId);
+    setCurrentParentItemDetails(await fetchItem(parentId));
   } catch (err) {
     console.error("Failed to preload parent item details", err);
   }
@@ -5052,8 +4997,8 @@ async function renderInstructionSetDetailsView() {
 
   try {
     const details = await fetchInstructionSetDetails(currentInstructionParentId, currentInstructionSetIndex);
-    currentInstructionSteps = details.steps || [];
-    currentInstructionComparison = details.comparison || [];
+    setCurrentInstructionSteps(details.steps || []);
+    setCurrentInstructionComparison(details.comparison || []);
 
     if (instructionsComparisonList) {
       if (currentInstructionComparison.length === 0) {
@@ -5895,9 +5840,9 @@ function renderToolsList() {
 }
 
 async function openInstructionStepModal(editingStep = null, insertIndex = null) {
-  editingStepId = editingStep ? editingStep.id : null;
-  insertStepAtIndex = (editingStep === null) ? (insertIndex !== null ? insertIndex : currentInstructionSteps.length) : null;
-  stepPhotoUpload = editingStep && editingStep.photo ? [...editingStep.photo] : [];
+  setEditingStepId(editingStep ? editingStep.id : null);
+  setInsertStepAtIndex((editingStep === null) ? (insertIndex !== null ? insertIndex : currentInstructionSteps.length) : null);
+  setStepPhotoUpload(editingStep && editingStep.photo ? [...editingStep.photo] : []);
 
   if (instructionStepModalTitle) {
     instructionStepModalTitle.textContent = editingStep ? 'Edit Instruction Step' : 'Add Instruction Step';
@@ -5944,7 +5889,7 @@ async function openInstructionStepModal(editingStep = null, insertIndex = null) 
     if (stepInputDescription) stepInputDescription.value = editingStep.description || '';
 
     if (editingStep.part_slots && editingStep.part_slots.length > 0) {
-      currentActionItems = editingStep.part_slots.map(slot => ({ ...slot }));
+      setCurrentActionItems(editingStep.part_slots.map(slot => ({ ...slot })));
     } else {
       let legacyItems = editingStep.child_items && editingStep.child_items.length > 0
         ? editingStep.child_items
@@ -5957,7 +5902,7 @@ async function openInstructionStepModal(editingStep = null, insertIndex = null) 
         } catch (e) {}
       }
 
-      currentActionItems = legacyItems.map(child => {
+      setCurrentActionItems(legacyItems.map(child => {
         let isTolled = true;
         let qtyVal = child.quantity || editingStep.quantity || 1;
         if (tollMap && tollMap[child.id] !== undefined) {
@@ -5978,26 +5923,26 @@ async function openInstructionStepModal(editingStep = null, insertIndex = null) 
           toll: isTolled,
           quantity: qtyVal
         };
-      });
+      }));
     }
 
     if (editingStep.tool_slots && editingStep.tool_slots.length > 0) {
-      currentToolSlots = editingStep.tool_slots.map(slot => ({ ...slot }));
+      setCurrentToolSlots(editingStep.tool_slots.map(slot => ({ ...slot })));
     } else if (editingStep.tool) {
-      currentToolSlots = [{
+      setCurrentToolSlots([{
         id: editingStep.tool.id,
         part_number: editingStep.tool.part_number,
         description: editingStep.tool.description || '',
         quantity: 1
-      }];
+      }]);
     } else {
-      currentToolSlots = [];
+      setCurrentToolSlots([]);
     }
   } else {
     if (stepInputAction) stepInputAction.value = 'Assemble';
     if (stepInputDescription) stepInputDescription.value = '{action} {a.1} using {t.1}';
-    currentActionItems = [];
-    currentToolSlots = [];
+    setCurrentActionItems([]);
+    setCurrentToolSlots([]);
   }
 
   renderActionItemsList();
@@ -6597,17 +6542,11 @@ if (typeof document !== 'undefined') {
 }
 
 function resetSearchState() {
-  searchQuery = '';
-  isExplicitSearch = false;
+  setSearchQuery('');
+  setIsExplicitSearch(false);
 }
 
-function setCurrentItemId(id) {
-  currentItemId = id;
-}
 
-function setIsFlatItemsLoaded(val) {
-  isFlatItemsLoaded = !!val;
-}
 
 export {
   resetSearchState,
