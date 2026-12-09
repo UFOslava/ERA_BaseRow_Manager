@@ -4934,7 +4934,7 @@ def create_mcp_app(
     sse = server.sse_app(host=host, transport_security=sec)
     streamable = server.streamable_http_app(streamable_http_path="/mcp", transport_security=sec, host=host)
 
-    from starlette.routing import Mount, Route
+    from starlette.routing import Route
     from starlette.responses import PlainTextResponse
 
     async def health(request):

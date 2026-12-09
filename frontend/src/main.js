@@ -1865,10 +1865,6 @@ async function refreshDataSilent() {
   }
 }
 
-function handleSearch(e) {
-  // No-op: search is now triggered only on Enter key press (see init() keydown listener).
-}
-
 function getSearchMode() { return searchMode; }
 
 function getFilterHasParents() { return filterHasParents; }
@@ -4607,9 +4603,6 @@ async function handleDeleteAssemblyRelation() {
 function openAddChildModal(parentId) {
   openAssemblyModal({ parentId });
 }
-function closeAddChildModal() {
-  closeAssemblyModal();
-}
 function renderAddChildList() {
   renderAssemblyChildList();
 }
@@ -4631,9 +4624,6 @@ function openEditAssemblyModal(node) {
     pcb_symbol: node.pcb_symbol,
     node: node
   });
-}
-function closeEditAssemblyModal() {
-  closeAssemblyModal();
 }
 function handleSaveEditAssembly() {
   handleConfirmAssembly();
@@ -6188,17 +6178,6 @@ function selectItemInPicker(itemId, edgeMeta = null) {
   closeItemPicker();
 }
 
-function renderPickerItemsList(query = '') {
-  // Legacy shim kept for test compatibility — delegates to the new search-driven flow
-  if (query.length >= 3) {
-    _doPickerSearch(query);
-  } else {
-    _renderPickerPrompt(query.length === 0
-      ? 'Type at least 3 characters to search...'
-      : `Type ${3 - query.length} more character${3 - query.length > 1 ? 's' : ''}...`);
-  }
-}
-
 function initInstructionEventListeners() {
   initItemPicker();
   if (btnAddInstructionSet) {
@@ -6424,12 +6403,10 @@ export {
   init,
   renderRevisionTags,
   openAddChildModal,
-  closeAddChildModal,
   renderAddChildList,
   selectChildItem,
   handleConfirmAddChild,
   openEditAssemblyModal,
-  closeEditAssemblyModal,
   handleSaveEditAssembly,
   handleDeleteAssembly,
   disabledStates,
@@ -6477,7 +6454,6 @@ export {
   openItemPicker,
   closeItemPicker,
   selectItemInPicker,
-  renderPickerItemsList,
   setButtonLoading,
   withBusy,
   itemMatchesQuery,

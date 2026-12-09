@@ -77,7 +77,6 @@ ROUTE_ROLES: Dict[Tuple[str, str], str] = {
     ("POST", "/api/bom/items/<int:parent_id>/instruction-sets/<int:set_index>/reorder"): E,
     ("DELETE", "/api/bom/items/<int:parent_id>/instruction-sets/<int:set_index>"): E,
     ("POST", "/api/bom/items/<int:item_id>/instruction-sets/<int:set_index>/export-wi"): V,  # builds a document
-    ("GET", "/api/bom/graph"): V,
     ("GET", "/api/bom/graph/<int:item_id>/children"): V,
     ("GET", "/api/bom/graph/<int:item_id>/parents"): V,
     # Directory
@@ -527,6 +526,8 @@ def init_app(app, config: Optional[AuthConfig] = None, store: Optional[AuthStore
         if role is None:
             logger.info("Sign-in refused for %s: not in an ERA group", username)
             return _json_error(403, "no_role", "Your account has no ERA BOM role. Ask an admin to add you.")
+        # Drop expired sessions (and the refresh tokens they hold) while we are here.
+        store.delete_expired_sessions(config.idle_seconds, config.max_age_seconds, now=clock())
         session_id = store.create_session(
             sub=claims["sub"], username=username, name=claims.get("name") or username,
             email=claims.get("email") or "", role=role,

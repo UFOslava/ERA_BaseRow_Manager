@@ -907,17 +907,6 @@ def create_app(db_path=None):
             return jsonify({"error": str(e)}), 500
 
 
-    @app.route('/api/bom/graph', methods=['GET'])
-    def get_graph():
-        try:
-            mode = request.args.get('mode', 'structural')
-            logger.trace("GET /api/bom/graph requested (mode=%s)", mode)
-            nodes = client.get_graph_nexus_nodes(mode=mode)
-            return jsonify(nodes)
-        except Exception as e:
-            logger.exception("Error getting graph nexus nodes")
-            return jsonify({"error": str(e)}), 500
-
     @app.route('/api/bom/graph/<int:item_id>/children', methods=['GET'])
     def get_graph_children(item_id):
         try:

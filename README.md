@@ -230,7 +230,7 @@ Every write tool accepts `dry_run=true`, which writes nothing and returns the pl
 - **Directory:** `list_manufacturers_and_suppliers`, `list_manufacturers`, `create_manufacturer`, `update_manufacturer`, `delete_manufacturer`, `list_suppliers`, `create_supplier`, `update_supplier`, `delete_supplier`, `list_contacts`, `create_contact`, `update_contact`, `delete_contact`
 - **Audit & backups:** `list_changes`, `revert_change`, `list_backups`, `create_backup`, `restore_backup`
 
-Resources: `era://items/{pn}`, `era://bom/{pn}`, `era://wi/{pn}`, `era://inventory/{pn}`, `era://categories`, `era://states`. Prompts: `audit_bom_balance`, `create_assembly_wi`. See [MCP-TOOL-BRIEF.md](MCP-TOOL-BRIEF.md) for details.
+Resources: `era://items/{pn}`, `era://bom/{pn}`, `era://wi/{pn}`, `era://inventory/{pn}`, `era://categories`, `era://states`. Prompts: `audit_bom_balance`, `create_assembly_wi`.
 
 ### Client examples
 
@@ -304,16 +304,14 @@ GitHub Actions runs both suites on every push and pull request ([`.github/workfl
 │   │   ├── baserow_init.py      # Table discovery, schema check and seeding
 │   │   ├── backup_manager.py    # Baserow snapshots and restore
 │   │   ├── wi_export.py         # Work instruction .docx export
-│   │   ├── inventory_report.py  # Build-quantity inventory report (XLSX)
-│   │   └── migrate_*.py         # One-off Baserow data migrations
-│   ├── scripts/                 # One-off maintenance scripts
+│   │   └── inventory_report.py  # Build-quantity inventory report (XLSX)
 │   └── tests/                   # pytest suite (with a fake Baserow)
 ├── frontend/
 │   ├── *.html                   # Pages: BOM explorer, settings, relation map, manufacturers
 │   ├── src/                     # Page scripts, API client, shared helpers
 │   └── tests/                   # vitest suite
 ├── scripts/                     # Init, Docker, dev and test runners (PowerShell + Bash)
-├── LabView Implementation WIP/  # Earlier LabVIEW client, kept for reference
-├── VISION.md, AGENTS.md, TASKS.md, MCP-TOOL-BRIEF.md
+├── docs/                        # Runbooks: auth checklist, restore test
+├── VISION.md, AGENTS.md, TASKS.md
 └── README.md
 ```
