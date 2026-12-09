@@ -619,6 +619,29 @@ def is_attachment_field(val) -> bool:
     return True
 
 
+def fetch_link_targets(api_url: str, auth_headers: dict, table_id, table_names_by_id: dict) -> dict:
+    """
+    Maps each link-row field of a live table to the name of the table it links to:
+    {field_name: target_table_name}. Fields whose target is not a known table are left out.
+    Returns None when the field list cannot be read.
+    """
+    try:
+        resp = requests.get(f"{api_url}/api/database/fields/table/{table_id}/", headers=auth_headers, timeout=10)
+        if resp.status_code != 200:
+            logger.warning(f"Could not read fields of table {table_id}: HTTP {resp.status_code}")
+            return None
+        targets = {}
+        for field in resp.json():
+            if field.get("type") == "link_row" and field.get("link_row_table_id") is not None:
+                target = table_names_by_id.get(str(field["link_row_table_id"]))
+                if target:
+                    targets[field.get("name")] = target
+        return targets
+    except Exception as e:
+        logger.warning(f"Could not read fields of table {table_id}: {e}")
+        return None
+
+
 def restore_backup(backup_id: str, api_url: str = None, token: str = None) -> dict:
     """
     Safe in-place restore:
@@ -791,20 +814,41 @@ def restore_backup(backup_id: str, api_url: str = None, token: str = None) -> di
                 except Exception as e:
                     logger.error(f"Error inserting row into '{tname}': {e}")
 
-        # Pass 2: Resolve linked rows relations with new mapped IDs
+        # Pass 2: Resolve linked rows relations with new mapped IDs.
+        # Row ids are only unique within a table, so each link field is resolved against the
+        # table it points to (e.g. BOM row 5 and Manufacturers row 5 are different rows).
+        table_names_by_id = {str(info.get("id")): name for name, info in live_tables.items() if info.get("id")}
+        link_targets_by_table = {}
+        unresolved_links = 0
         for item in link_fields_second_pass:
             live_table_id = item["live_table_id"]
             new_row_id = item["new_row_id"]
             link_updates = {}
+            if live_table_id not in link_targets_by_table:
+                link_targets_by_table[live_table_id] = fetch_link_targets(api_url, headers, live_table_id, table_names_by_id)
+            link_targets = link_targets_by_table[live_table_id]
 
             for col, linked_objs in item["link_fields"].items():
+                target_table = link_targets.get(col) if link_targets else None
                 new_linked_ids = []
                 for l_obj in linked_objs:
                     old_l_id = l_obj.get("id")
-                    # Look up in row_id_map
-                    mapped_id = next((new_id for (tn, oid), new_id in row_id_map.items() if oid == old_l_id), old_l_id)
+                    if link_targets is None:
+                        # Field list unreadable: only trust an id that exists in exactly one restored table.
+                        candidates = [nid for (tn, oid), nid in row_id_map.items() if oid == old_l_id]
+                        mapped_id = candidates[0] if len(candidates) == 1 else None
+                    elif not target_table:
+                        # Not a link to an ERA table (e.g. a multiple-select option): ids are kept.
+                        mapped_id = old_l_id
+                    elif target_table not in restored_counts:
+                        mapped_id = old_l_id  # target table was not cleared, so its old row ids still hold
+                    else:
+                        mapped_id = row_id_map.get((target_table, old_l_id))
                     if mapped_id:
                         new_linked_ids.append(mapped_id)
+                    else:
+                        unresolved_links += 1
+                        logger.warning(f"Could not resolve link '{col}' -> row {old_l_id} (target table {target_table or 'unknown'}) for row {new_row_id} in table {live_table_id}; link dropped.")
                 if new_linked_ids:
                     link_updates[col] = new_linked_ids
 
@@ -925,7 +969,8 @@ def restore_backup(backup_id: str, api_url: str = None, token: str = None) -> di
             "restored_counts": restored_counts,
             "attachments_restored": attachments_restored,
             "attachments_by_table": attachments_by_table,
-            "audit_log_entries_in_backup": archived_audit_entries
+            "audit_log_entries_in_backup": archived_audit_entries,
+            "unresolved_links": unresolved_links
         }
 
 

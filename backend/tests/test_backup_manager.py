@@ -1483,3 +1483,96 @@ def test_restore_keeps_live_audit_log_and_reports_archived_entries(mock_schema, 
             assert result["success"] is True
             assert result["audit_log_entries_in_backup"] == 1
             assert isolated_audit_log.read_text() == live_log
+
+
+def test_restore_resolves_links_against_their_target_table(mock_schema):
+    """BOM row 5 and Manufacturers row 5 are different rows: a link must map within its target table."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
+             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.create_backup", return_value={"backup_id": "safety"}), \
+             patch("app.backup_manager.fetch_all_table_rows", return_value=[]), \
+             patch("requests.get") as mock_get, \
+             patch("requests.post") as mock_post, \
+             patch("requests.delete"), \
+             patch("requests.patch") as mock_patch:
+
+            def fields_impl(url, headers=None, timeout=None):
+                resp = MagicMock(status_code=200)
+                if "/fields/table/508/" in url:
+                    resp.json.return_value = [
+                        {"name": "Manufacturer", "type": "link_row", "link_row_table_id": 683},
+                        {"name": "Supplier", "type": "link_row", "link_row_table_id": 682},
+                    ]
+                elif "/fields/table/701/" in url:
+                    resp.json.return_value = [{"name": "Item", "type": "link_row", "link_row_table_id": 508}]
+                else:
+                    resp.json.return_value = []
+                return resp
+            mock_get.side_effect = fields_impl
+
+            new_ids = {("683", "Acme"): 1001, ("508", "10-00005"): 2005, ("701", "edge"): 3009}
+
+            def post_impl(url, headers=None, json=None, timeout=None):
+                resp = MagicMock(status_code=200)
+                table_id = url.split("/table/")[1].split("/")[0]
+                key = json.get("Name") or json.get("Part Number") or "edge"
+                resp.json.return_value = {"id": new_ids[(table_id, key)]}
+                return resp
+            mock_post.side_effect = post_impl
+            mock_patch.return_value.status_code = 200
+
+            with zipfile.ZipFile(os.path.join(tmpdir, "b_links.zip"), "w") as zf:
+                zf.writestr("manifest.json", json.dumps({"backup_id": "b_links"}))
+                zf.writestr("tables/Manufacturers.json", json.dumps({"rows": [{"id": 5, "Name": "Acme"}]}))
+                # The BOM row also has old id 5; Supplier table 682 is not in the backup.
+                zf.writestr("tables/BOM.json", json.dumps({"rows": [{
+                    "id": 5, "Part Number": "10-00005",
+                    "Manufacturer": [{"id": 5, "value": "Acme"}],
+                    "Supplier": [{"id": 77, "value": "Kept as is"}],
+                }]}))
+                # Assembly edge links to BOM row 5, not to Manufacturers row 5 (restored first).
+                zf.writestr("tables/Assembly.json", json.dumps({"rows": [{
+                    "id": 9, "Item": [{"id": 5, "value": "10-00005"}],
+                }]}))
+
+            result = restore_backup("b_links", "http://localhost:7070", "t")
+
+            assert result["unresolved_links"] == 0
+            link_patches = [c.kwargs["json"] for c in mock_patch.call_args_list if "/table/508/2005/" in c.args[0]]
+            assert link_patches == [{"Manufacturer": [1001], "Supplier": [77]}]
+            edge_patches = [c.kwargs["json"] for c in mock_patch.call_args_list if "/table/701/3009/" in c.args[0]]
+            assert edge_patches == [{"Item": [2005]}]
+
+
+def test_restore_keeps_multiple_select_ids_and_guards_unreadable_fields(mock_schema):
+    """A multiple-select value looks like a link list; its option ids must be kept, not remapped."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
+             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.create_backup", return_value={"backup_id": "safety"}), \
+             patch("app.backup_manager.fetch_all_table_rows", return_value=[]), \
+             patch("requests.get") as mock_get, \
+             patch("requests.post") as mock_post, \
+             patch("requests.delete"), \
+             patch("requests.patch") as mock_patch:
+            mock_get.return_value.status_code = 200
+            mock_get.return_value.json.return_value = [{"name": "Tags", "type": "multiple_select"}]
+            mock_post.return_value.status_code = 200
+            mock_post.return_value.json.return_value = {"id": 500}
+            mock_patch.return_value.status_code = 200
+            with zipfile.ZipFile(os.path.join(tmpdir, "b_sel.zip"), "w") as zf:
+                zf.writestr("manifest.json", json.dumps({"backup_id": "b_sel"}))
+                zf.writestr("tables/BOM.json", json.dumps({"rows": [
+                    {"id": 1, "Part Number": "10-00001", "Tags": [{"id": 31, "value": "ROHS", "color": "blue"}]}
+                ]}))
+            result = restore_backup("b_sel", "http://localhost:7070", "t")
+            assert result["unresolved_links"] == 0
+            assert mock_patch.call_args_list[0].kwargs["json"] == {"Tags": [31]}
+
+            # If the field list cannot be read, an id is only mapped when it is unambiguous.
+            mock_get.return_value.status_code = 500
+            mock_patch.reset_mock()
+            result = restore_backup("b_sel", "http://localhost:7070", "t")
+            assert result["unresolved_links"] == 1
+            assert mock_patch.call_args_list == []
