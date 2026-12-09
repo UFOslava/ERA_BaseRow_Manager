@@ -16,19 +16,19 @@
 ## 📖 Table of Contents
 
 - [Why ERA ERP? (The Inception Story)](#-why-era-erp-the-inception-story)
-- [Comparison: ERA ERP vs. ERPNext vs. Priority ERP](#-comparison-era-erp-vs-erpnext-vs-priority-erp)
+- [Comparison: ERA ERP vs. ERPNext vs. Priority ERP](#️-comparison-era-erp-vs-erpnext-vs-priority-erp)
 - [Capabilities of This Specialized ERP](#-capabilities-of-this-specialized-erp)
-  - [Purchase Kit Model](#-purchase-kit-model)
-- [What This ERP Does NOT Do (Out-of-Scope Capabilities)](#-what-this-erp-does-not-do-out-of-scope-capabilities)
+- [What This ERP Does NOT Do](#-what-this-erp-does-not-do-out-of-scope-capabilities)
 - [System Architecture](#-system-architecture)
-- [Setup & Environment Configuration](#-setup--environment-configuration)
+- [Setup & Configuration](#️-setup--configuration)
+- [Sign-in & Roles](#-sign-in--roles)
 - [Model Context Protocol (MCP) Server](#-model-context-protocol-mcp-server)
-- [OAuth 2.1 Authorization Server (Remote MCP Clients)](#-oauth-21-authorization-server-remote-mcp-clients)
-- [Docker Packaging & Execution](#-docker-packaging--execution)
+- [Running with Docker](#-running-with-docker)
 - [Local Development & Testing](#-local-development--testing)
 - [Project Structure](#-project-structure)
 
 ---
+
 
 ## 💡 Why ERA ERP? (The Inception Story)
 
@@ -104,367 +104,186 @@ Because this tool was built exclusively for assembly engineering and BOM managem
 
 ## 🏗 System Architecture
 
-ERA ERP utilizes a **Three-Container Architecture** — three application containers, fronted in deployment by an nginx router — designed to run alongside an existing local Baserow instance (e.g., managed via Dockge/WSL or standalone Docker):
+Baserow is the single source of truth. ERA ERP keeps no business data of its own (see [VISION.md](VISION.md)); the backend is an orchestration layer over the Baserow REST API.
 
-- **`era-frontend` (Port 3000:80):** High-performance Nginx web server hosting the compiled Vite/React single-page application.
-- **`era-backend` (Ports 5000:5000 & 8001:8001):** Core Python service providing the Flask REST API (port 5000) and native Model Context Protocol (MCP) server over SSE (port 8001). Handles business logic, BOM tree generation, Work Instructions, tolling equilibrium, and Baserow API communication.
-- **`era-oauth` (Internal Port 10000):** Dedicated OAuth 2.1 authorization server container running the backend image with an alternative entrypoint (`--oauth-server`). Implements RFC 8414 metadata, Dynamic Client Registration (RFC 7591 DCR), CIMD validation, and PKCE authorization for remote MCP clients. Port 10000 is an internal container port (bound loopback-only as `127.0.0.1:10000:10000` in deployment); the OAuth server is reached publicly through the single HTTPS origin on port 443, not on its own public port.
-- **`era-router` (Deployment Component, Internal 127.0.0.1:8080):** An `nginx:alpine` single-origin front door that fronts the public HTTPS origin (port 443 via Tailscale Funnel) and routes `/mcp`, `/sse`, `/messages/`, `/health`, and `/.well-known/oauth-protected-resource` to `era-backend` (port 8001), and `/authorize`, `/token`, `/register`, `/consent`, `/.well-known/oauth-authorization-server`, and `/.well-known/jwks.json` to `era-oauth` (port 10000); all other requests return 404. This is a deployment component added by the deployment stack and is not present in the repository's `docker-compose.yml`.
+The repository's `docker-compose.yml` runs two containers next to an existing Baserow instance (for example one managed with Dockge on WSL):
+
+| Container | Ports | What it runs |
+| :--- | :--- | :--- |
+| `frontend` | `3000:80` | nginx serving the built Vite app (vanilla JavaScript, multi-page: `index.html`, `settings.html`, `relation-map.html`, `manufacturers.html`) |
+| `backend` | `5000:5000`, `8001:8001` | `python run.py`: Flask REST API on 5000 and the MCP server on 8001, both using `app/baserow_client.py` |
 
 ```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                    Browser / Client / Remote AI Agents                      │
-└───────┬──────────────────────┬──────────────────────┬────────────────┬──────┘
-        │                      │                      │                │
-  HTTP Port 3000         HTTP Port 5000         SSE Port 8001    HTTP Port 10000
-        ▼                      ▼                      ▼                ▼
-┌───────────────┐      ┌───────────────────────────────────┐    ┌───────────────┐
-│ era-frontend  │      │            era-backend            │    │   era-oauth   │
-│(Nginx + Vite) │      │   (Flask API 5000 / MCP SSE 8001) │    │  (OAuth 2.1)  │
-└───────────────┘      └─────────────────┬─────────────────┘    └───────────────┘
-                                         │
-                                 REST API Token Auth
-                                         ▼
-                              ┌─────────────────────┐
-                              │  Baserow Instance   │
-                              │   (Database API)    │
-                              └─────────────────────┘
+ Browser ──► frontend (nginx, :3000) ──► backend Flask API (:5000) ──┐
+                                                                      ├──► Baserow REST API
+ AI agents ─────────────────────────► backend MCP server (:8001) ────┘
+                                       (/mcp streamable HTTP, /sse)
 ```
+
+What the backend keeps locally, in its two volumes:
+
+- `backend-data` (`/app/data`): `auth.sqlite`, the sign-in sessions and per-agent MCP tokens.
+- `backend-backups` (`/app/backups`): Baserow snapshots made by the backup manager, and `audit_log.jsonl`, the record of every write made through the MCP tools and the UI.
+
+### Production deployment
+
+The live stack runs from Dockge on the ERA server, next to Baserow, which the backend reaches over a Docker network. Every container port is bound to `127.0.0.1`. Two front doors sit outside this repository:
+
+- **People:** a Caddy reverse proxy with Pocket ID serves the web UI over HTTPS, reachable only over Tailscale. The backend runs with `ERA_AUTH_MODE=on`.
+- **Agents:** an `nginx:alpine` router on `127.0.0.1:8080`, published by Tailscale Funnel on port 443, sends the MCP paths (`/mcp`, `/sse`, `/messages/`, `/health`) to the backend's port 8001. MCP is the only part of the tool on the public internet, and every call needs an agent token.
+
+**Merging to `main` deploys to production.** A timer on the server polls `origin/main` every 2 minutes, runs both test suites, and deploys only if they pass.
 
 ---
 
-## ⚙️ Setup & Environment Configuration
-
-All Baserow database connection credentials and table IDs are supplied to the application and Docker containers via environment variables.
+## ⚙️ Setup & Configuration
 
 ### 1. Create your `.env` file
 
-Copy the provided `.env.example` template:
-
 ```bash
-# On Linux / macOS / WSL
-cp .env.example .env
-
-# On Windows PowerShell
-Copy-Item .env.example .env
+cp .env.example .env            # Linux / macOS / WSL
+Copy-Item .env.example .env     # Windows PowerShell
 ```
 
-### 2. Configure Environment Variables
+When deploying with Dockge, put the same values in the stack's `.env` pane instead, so secrets never reach Git.
 
-Edit `.env` to match your Baserow deployment:
+### 2. Environment variables
 
 | Variable | Description | Default / Example |
 | :--- | :--- | :--- |
-| `BASEROW_API_URL` | Base URL of your running Baserow instance | `http://localhost:7070` |
-| `BASEROW_TOKEN` | Database API Token generated in Baserow | `<your-baserow-api-token>` |
-| `BASEROW_ADMIN_EMAIL` | Baserow administrative email *(optional / migrations)* | `admin@example.com` |
-| `BASEROW_ADMIN_PASSWORD` | Baserow administrative password *(optional / migrations)* | `********` |
-| `BASEROW_TABLE_BOM` | Table ID for BOM items | `508` |
-| `BASEROW_TABLE_ASSEMBLY` | Table ID for parent/child assembly relations | `701` |
-| `BASEROW_TABLE_INSTRUCTIONS`| Table ID for assembly instruction steps | `5770` |
-| `BASEROW_TABLE_PN_CATEGORIES`| Table ID for part number categories | `42471` |
-| `BASEROW_TABLE_ITEM_STATES` | Table ID for item lifecycle states | `48537` |
-| `BASEROW_TABLE_WI_TEMPLATES`| Table ID for Work Instruction docx templates | `48538` |
-| `BASEROW_TABLE_MANUFACTURERS`| Table ID for manufacturers | `683` |
-| `BASEROW_TABLE_SUPPLIERS` | Table ID for suppliers | `682` |
-| `BASEROW_TABLE_CONTACTS` | Table ID for supplier/manufacturer contacts | `684` |
-| `VITE_API_URL` | URL used by the frontend to communicate with backend | `http://localhost:5000` |
-| `FRONTEND_PORT` | Host port mapped to frontend container | `3000` |
-| `BACKEND_PORT` | Host port mapped to backend container | `5000` |
-| `MCP_PORT` | Internal container port mapped to MCP SSE server on backend (not publicly exposed) | `8001` |
-| `MCP_AUTH_TOKEN` | Secret token for static MCP Bearer/API-key/Query auth | `<your-mcp-auth-token>` |
-| `OAUTH_CLIENT_ID` | Pre-configured confidential OAuth client ID | `<client-id>` |
-| `OAUTH_CLIENT_SECRET` | Pre-configured confidential OAuth client secret | `<client-secret>` |
-| `OAUTH_CLIENT_REDIRECT_URIS` | Comma-separated redirect URI allowlist for DCR (fail-closed) | `https://...` |
-| `OAUTH_CLIENT_AUTH_METHOD` | OAuth client authentication method (`client_secret_basic` or `client_secret_post`) | `client_secret_basic` |
-| `OAUTH_CIMD_ALLOWED_HOSTS` | Comma-separated allowlist of hosts permitted to serve CIMD client documents | `accountlinking.google.com` |
-| `OAUTH_ISSUER_URL` | Base issuer and RFC 8414 metadata URL for OAuth server | `https://era-server.tail3cb3be.ts.net` |
-| `OAUTH_HOST` | Listening host for the OAuth authorization server container | `0.0.0.0` |
-| `OAUTH_PORT` | Internal container listening port for OAuth authorization server (not publicly exposed) | `10000` |
-| `MCP_RESOURCE_URL` | Protected resource URL pointing to the remote MCP endpoint | `https://era-server.tail3cb3be.ts.net/mcp` |
+| `BASEROW_API_URL` | Base URL of the Baserow instance | `http://localhost:7070` |
+| `BASEROW_TOKEN` | Baserow database token (required) | |
+| `BASEROW_ADMIN_EMAIL`, `BASEROW_ADMIN_PASSWORD` | Baserow admin login, used to create missing tables and fields | |
+| `BASEROW_TABLE_BOM` | Items (BOM) table | `508` |
+| `BASEROW_TABLE_ASSEMBLY` | Parent/child assembly edges | `701` |
+| `BASEROW_TABLE_INSTRUCTIONS` | Work instruction steps | `5770` |
+| `BASEROW_TABLE_PN_CATEGORIES` | Part number categories | `42471` |
+| `BASEROW_TABLE_ITEM_STATES` | Item lifecycle states | `48537` |
+| `BASEROW_TABLE_WI_TEMPLATES` | Work instruction `.docx` templates | `48538` |
+| `BASEROW_TABLE_MANUFACTURERS` / `_SUPPLIERS` / `_CONTACTS` | Directory tables | `683` / `682` / `684` |
+| `VITE_API_URL` | Backend URL the frontend calls (baked in at build time) | `http://localhost:5000` |
+| `FRONTEND_PORT`, `BACKEND_PORT`, `MCP_PORT` | Host ports | `3000`, `5000`, `8001` |
+| `MCP_AUTH_TOKEN` | Shared MCP token. Empty means MCP is open (local development only). Kept as the `agent:legacy` admin token until every agent has its own token. | |
+| `ERA_AUTH_MODE` | `on` requires Pocket ID sign-in; `off` (default) allows every request | `off` |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | Pocket ID (OpenID Connect) client | |
+| `ERA_PUBLIC_URL` | Address people open the tool at (for the sign-in redirect) | |
+| `ERA_GROUP_ADMIN` / `_EDITOR` / `_VIEWER` | Pocket ID groups that grant each role | `era-admin` / `era-editor` / `era-viewer` |
+| `ERA_SESSION_IDLE_SECONDS`, `ERA_SESSION_MAX_SECONDS`, `ERA_SESSION_RECHECK_SECONDS` | Session limits | `7200`, `43200`, `3600` |
+| `ERA_AUTH_DB` | Sessions and agent tokens database | `/app/data/auth.sqlite` |
+| `ERA_AUDIT_LOG` | Audit log path, or `off` | `audit_log.jsonl` in the backups volume |
 
-### 3. Automated Table Discovery & Schema Initialization (`Baserow_init`)
+### 3. Table discovery & schema initialization
 
-If any `BASEROW_TABLE_*` ID is omitted from your `.env` file, ERA ERP will **automatically query the Baserow API upon startup to discover the table IDs** and populate them into both root `.env` and `backend/.env`.
+If a `BASEROW_TABLE_*` ID is missing, the backend asks Baserow for it at start-up and writes it to `.env`. To check the schema, create missing tables and fields, and seed default PN categories and lifecycle states, run:
 
-To manually trigger schema validation, table creation, and default data seeding:
+```bash
+./scripts/Baserow-Init.sh        # Linux / WSL / macOS
+.\scripts\Baserow-Init.ps1       # Windows PowerShell
+```
 
-* **PowerShell (Windows):**
-  ```powershell
-  .\scripts\Baserow-Init.ps1
-  ```
+A database token can read and write rows but cannot create tables. Without `BASEROW_ADMIN_EMAIL` / `BASEROW_ADMIN_PASSWORD`, the script prints the tables and fields you need to create by hand in Baserow.
 
-* **Bash (Linux / WSL / macOS):**
-  ```bash
-  ./scripts/Baserow-Init.sh
-  ```
+---
 
-#### Authentication & Diagnostic Fallback:
-- The initialization engine connects using your `BASEROW_TOKEN` (API Token).
-- If your Baserow database token does not possess schema-creation permissions to create missing tables/fields, `Baserow-Init` prints a **clear, structured diagnostic notice** detailing all required tables, field names, and types to configure in the Baserow UI.
-- Alternatively, providing `BASEROW_ADMIN_EMAIL` and `BASEROW_ADMIN_PASSWORD` allows the script to automatically provision missing tables, link_row relationships, and default seed data (PN categories & lifecycle states).
+## 🔐 Sign-in & Roles
+
+Sign-in is off by default. With `ERA_AUTH_MODE=on` (see [`backend/app/auth.py`](backend/app/auth.py)):
+
+- People sign in with **Pocket ID** (OpenID Connect, authorization code flow with PKCE) at `/api/login`. Their role comes from their Pocket ID groups: `era-admin` > `era-editor` > `era-viewer`.
+- The browser holds only an HttpOnly session cookie. Sessions end after 2 hours idle or 12 hours after sign-in, and the role is re-checked with Pocket ID every hour.
+- Every REST route declares its minimum role; a route without one is refused. Writes also need the `X-ERA-Request` header.
+- **Agents** use per-agent MCP tokens, each with a role. An admin issues them with `POST /api/admin/agent-tokens` and revokes them with `DELETE /api/admin/agent-tokens/<id>`. Only a SHA-256 hash of each token is stored. Agent writes are audited as `agent:<name>`. A viewer token gets the read tools; an editor adds the write and delete tools, `create_backup` and `revert_change` (its own changes only); an admin adds `restore_backup`.
 
 ---
 
 ## 🤖 Model Context Protocol (MCP) Server
 
-ERA ERP includes a native **[Model Context Protocol (MCP)](https://modelcontextprotocol.io/)** server implemented in [`backend/app/mcp_server.py`](backend/app/mcp_server.py) (~1,258 lines) and started by `backend/run.py`. Built directly on the low-level MCP Python SDK using the core `Server` class and `@server.tool()` decorators (not the FastMCP helper), it exposes **exactly 14 domain tools**, URI resources, and guided prompt workflows. The MCP server allows AI assistants (such as **Google Antigravity**, **Claude Desktop**, **Cursor**, or remote agents like **Google Gemini Spark**) to directly query and manipulate manufacturing data, BOM trees, work instructions, and quality diagnostics.
+[`backend/app/mcp_server.py`](backend/app/mcp_server.py) gives AI assistants (Claude, Cursor, Antigravity and others) direct access to the catalog, BOM trees, work instructions and the directory. It starts with the backend and serves:
 
-### 🚀 Launch Modes & Backend Integration
+- `http://<host>:8001/mcp`: streamable HTTP
+- `http://<host>:8001/sse`: Server-Sent Events
+- `--mcp` on the command line: stdio, for a local desktop client
 
-The MCP server is **enabled and started with the backend by default** over Server-Sent Events (SSE HTTP transport on `http://127.0.0.1:8001/sse`), or via `stdio` mode for CLI integration.
+Clients authenticate with `Authorization: Bearer <token>`, `X-API-Key: <token>`, or `?token=<token>`, using a per-agent token or `MCP_AUTH_TOKEN`.
 
-| Command | Description |
+### Launch modes
+
+| Command | What it starts |
 | :--- | :--- |
-| `python backend/run.py` | **Default:** Starts Flask Backend (port `5000`) **AND** MCP SSE Server (port `8001`) concurrently in the background. |
-| `python backend/run.py --NoMCP` | Runs the Flask backend **only** (disables background MCP server). |
-| `python backend/run.py --mcp` | Dedicated **`stdio`** transport mode for direct CLI / desktop AI agent integration. |
-| `python backend/run.py --mcp-sse` | Runs standalone MCP SSE server only on `http://127.0.0.1:8001/sse` (without Flask). |
-| `python backend/run.py --mcp-port 8005` | Customizes the MCP SSE listening port (defaults to `8001` or `MCP_PORT` env var). |
-| `python backend/run.py --mcp-token <secret>` | Sets the secret authentication token (defaults to `MCP_AUTH_TOKEN` env var). |
-| `python backend/run.py --oauth-server --oauth-host 0.0.0.0 --oauth-port 10000` | Starts the standalone OAuth 2.1 authorization server (entrypoint for `era-oauth`). |
+| `python backend/run.py` | Flask API (5000) and MCP server (8001) |
+| `python backend/run.py --NoMCP` | Flask API only |
+| `python backend/run.py --mcp` | MCP over stdio only |
+| `python backend/run.py --mcp-sse` | MCP HTTP server only |
+| `--host`, `--port`, `--mcp-host`, `--mcp-port`, `--mcp-token`, `--debug` | Bind addresses, ports, MCP token, Flask debug (local only) |
 
-### 🔒 Authentication & Internet Exposure
+### Safe writes
 
-When exposing the MCP server for external or remote AI access, ERA ERP provides **two distinct authentication paths**:
+Every write tool accepts `dry_run=true`, which writes nothing and returns the planned changes as a before/after diff. A real write returns a `change_id` and is recorded in the audit log. `list_changes` shows recent writes and `revert_change(change_id, confirm=true)` undoes one without restoring a backup (deletes cannot be undone this way; use a backup).
 
-1. **Static Token Authentication (Simpler Clients & Local Dev):**
-   Supported directly on `backend/app/mcp_server.py` using a shared secret configured via `MCP_AUTH_TOKEN`:
-   * **Authorization Header:** `Authorization: Bearer <MCP_AUTH_TOKEN>`
-   * **API Key Header:** `X-API-Key: <MCP_AUTH_TOKEN>`
-   * **Query Parameter:** `https://your-domain.com/sse?token=<MCP_AUTH_TOKEN>` or `?api_key=<MCP_AUTH_TOKEN>`
-   *(Note: If `MCP_AUTH_TOKEN` is left empty or unset, authentication is bypassed for convenient offline local development).*
+### Tool catalog (41 tools)
 
-2. **OAuth 2.1 with DCR & PKCE (Remote Clients / Gemini Spark):**
-   Handled by the dedicated `era-oauth` authorization server container (`backend/app/oauth_server.py` on port 10000). The OAuth path is **required for clients that cannot attach custom headers to the event-stream handshake** (such as **Google Gemini Spark**) and for clients mandating standards-compliant discovery and token exchange. It implements RFC 8414 metadata discovery, RFC 9728 protected-resource metadata, Authorization Code flow with PKCE (S256), RFC 7591 Dynamic Client Registration gated on an approved `redirect_uri` allowlist (fail-closed), and Client ID Metadata Documents (CIMD) with an SSRF guard.
+- **Items:** `search_items`, `get_item_details`, `create_item`, `update_item`, `create_item_revision`
+- **Files:** `list_item_files`, `upload_item_file`, `remove_item_file`, `download_item_file`, `upload_directory_logo`
+- **BOM structure:** `get_bom_tree`, `get_where_used`, `create_bom_edge`, `delete_bom_edge`, `scan_bom_duplicates`, `find_assemblies_missing_instructions`
+- **Work instructions:** `get_work_instructions`, `create_or_update_wi_step`, `delete_wi_step`, `audit_bom_balance`
+- **Inventory & reference data:** `get_inventory_summary`, `list_pn_categories`, `list_item_lifecycle_states`
+- **Directory:** `list_manufacturers_and_suppliers`, `list_manufacturers`, `create_manufacturer`, `update_manufacturer`, `delete_manufacturer`, `list_suppliers`, `create_supplier`, `update_supplier`, `delete_supplier`, `list_contacts`, `create_contact`, `update_contact`, `delete_contact`
+- **Audit & backups:** `list_changes`, `revert_change`, `list_backups`, `create_backup`, `restore_backup`
 
-#### 🐳 Deploying with Dockge:
-In **Dockge Web UI**:
-1. Open your ERA ERP stack.
-2. In the **`.env` pane** on the right, enter your production secrets:
-   ```env
-   MCP_AUTH_TOKEN=your_secure_mcp_auth_token_here
-   MCP_PORT=8001
-   OAUTH_ISSUER_URL=https://era-server.tail3cb3be.ts.net
-   MCP_RESOURCE_URL=https://era-server.tail3cb3be.ts.net/mcp
-   ```
-3. Click **Save** and **Deploy**. Dockge automatically injects the configuration into the backend and oauth containers at runtime without committing secrets to Git.
+Resources: `era://items/{pn}`, `era://bom/{pn}`, `era://wi/{pn}`, `era://inventory/{pn}`, `era://categories`, `era://states`. Prompts: `audit_bom_balance`, `create_assembly_wi`. See [MCP-TOOL-BRIEF.md](MCP-TOOL-BRIEF.md) for details.
 
-### 🛠️ Capabilities & Tool Catalog
+### Client examples
 
-The MCP server exposes 41 specialized domain tools. Every write tool accepts `dry_run=true` (writes nothing, returns the planned writes with a before/after diff), and every real write returns a `change_id` recorded in an append-only audit log (`audit_log.jsonl` in the backups volume, or `$ERA_AUDIT_LOG`; set it to `off` to disable):
+Local stdio (Claude Desktop, Antigravity):
 
-* **Item & Catalog Management:**
-  * `search_items(query, category, lifecycle_state, limit)`: Search parts by keyword, prefix, or state.
-  * `get_item_details(part_number_or_id)`: Retrieve full part specifications, pricing, vendor info, and metadata.
-  * `create_item(part_number, description, ...)`: Register a new item in the catalog.
-  * `update_item(part_number_or_id, ...)`: Edit description, lifecycle state, price, external PN, manufacturer, notes, Source URL, Sourced By, Lot Size, Purchase/Consumption UoM and Purchase Kit. `name` is a deprecated alias of `description` (both write `Item description`; passing different values is an error). `nre_cost` works once the BOM table has an `NRE Cost` field. Items have no supplier of their own: suppliers are linked on the manufacturer (`update_manufacturer(suppliers=...)`), and `get_item_details` shows them as `suppliers_via_manufacturer`.
-  * `create_item_revision(part_number_or_id, old_state, repoint_work_instructions, copy_fields, overrides)`: New revision that takes over parent BOM edges and, by default, every work-instruction reference (Toll Map, Child Item, Tool, receiving item) to the old revision. `copy_fields` chooses what carries over; `overrides` sets fields on the new revision in the same call.
-* **File Attachments:**
-  * `list_item_files(part_number_or_id)`, `upload_item_file(part_number_or_id, field, filename, source_url | file_base64, replace)`, `remove_item_file(...)`, `download_item_file(part_number_or_id, file_name, as_text, max_bytes)`: Datasheet / Image files; PDFs are returned as extracted text.
-  * `upload_directory_logo(kind, name_or_id, ...)`: Manufacturer or supplier logo.
-* **BOM Trees & Assembly Graph:**
-  * `get_bom_tree(part_number_or_id, max_depth)`: Explode multi-tier nested Bill of Materials.
-  * `get_where_used(part_number_or_id)`: Identify all parent assemblies using a specific component.
-* **BOM Equilibrium & Quality Diagnostics:**
-  * `audit_bom_balance(part_number_or_id)`: Mathematically audit assembly child component requirements against step tolling usage to verify zero component leakage.
-  * `run_quality_scan(part_number_or_id)`: Scan for missing datasheets, missing images, unassigned states, or broken links.
-* **Work Instructions (WI) & Tolling:**
-  * `get_work_instructions(part_number_or_id, set_index, compact)`: Fetch step-by-step SOPs and tolling allocations. Compact by default (no image blocks; flags steps whose `Child Item` link is out of sync with the toll map); `compact=false` returns the full payload.
-  * `create_or_update_wi_step(assembly_pn_or_id, step_number, instruction_text, ..., tolling_items, tools, receiving_item, photo_url | photo_base64)`: Author or update instruction steps. `Child Item` is rewritten from `tolling_items` automatically.
-  * `delete_wi_step(assembly_pn_or_id, step_number, set_index)`: Delete a step and renumber the following ones.
-* **Inventory & Reference Data:**
-  * `get_inventory_summary(part_number_or_id, target_build_qty)`: Calculate total parts demand and unit BOM cost for production runs.
-  * `list_pn_categories()`: Return PN prefixes and classification rules.
-  * `list_item_lifecycle_states()`: Return valid lifecycle states.
-  * `list_manufacturers_and_suppliers()`: List the whole manufacturer + supplier directory in one call.
-* **Directory: Manufacturers, Suppliers & Contacts:**
-  * `list_manufacturers(query)`, `create_manufacturer(name, notes, website, suppliers)`, `update_manufacturer(manufacturer, ...)`, `delete_manufacturer(manufacturer)`: Manage manufacturer rows.
-  * `list_suppliers(query)`, `create_supplier(company_name, notes, online_store, url, imports_from, contacts)`, `update_supplier(supplier, ...)`, `delete_supplier(supplier)`: Manage supplier rows.
-  * `list_contacts(supplier, active_only, query)`, `create_contact(name, email, phone, active, notes, suppliers)`, `update_contact(contact, ...)`, `delete_contact(contact)`: Manage contact rows (own table, linked to suppliers).
-  * Directory listings are compact by default (logo files reduced to their names); pass `compact=false` for raw rows.
-  * Directory deletes are hard deletes and return `affected_items: [{id, full_pn, name}]` + `affected_count` for the BOM items that referenced the row, captured before the link disappears.
-
-* **Change Audit & Revert:**
-  * `list_changes(limit, tool, part_number_or_id)`: Recent MCP writes with before/after values.
-  * `revert_change(change_id, confirm)`: Undo one change (field updates, created rows, revisions) without a full backup restore. Deletes cannot be undone this way.
-
-### 📦 URI Resources & Guided Prompts
-
-* **Resources:** Direct read endpoints for agents via `era://items/{pn}`, `era://bom/{pn}`, `era://wi/{pn}`, `era://inventory/{pn}`, `era://categories`, and `era://states`.
-* **Prompt Templates:** Pre-configured engineering workflows:
-  * `audit_bom_balance(part_number)`: Interactive audit for resolving component discrepancies.
-  * `create_assembly_wi(part_number)`: Step-by-step SOP authoring guide.
-  * `hardware_problem_scan(part_number)`: Quality remediation checklist generator.
-
-### ⚙️ Client Configuration Examples
-
-#### 1. Claude Desktop / Antigravity (Local stdio):
 ```json
 {
   "mcpServers": {
-    "era-erp": {
-      "command": "python",
-      "args": ["backend/run.py", "--mcp"]
-    }
+    "era-erp": { "command": "python", "args": ["backend/run.py", "--mcp"] }
   }
 }
 ```
 
-#### 2. Remote AI Client via Static Token (Authenticated SSE):
-* **SSE URL:** `http://127.0.0.1:8001/sse` (or reverse proxy endpoint)
-* **Auth Type:** `Bearer Token` or `API Key`
-* **Token:** `<MCP_AUTH_TOKEN>`
-* *(Or direct fallback URL: `https://your-domain.com/sse?token=<MCP_AUTH_TOKEN>`)*
-
-#### 3. Google Gemini Spark / Remote DCR Clients (OAuth 2.1):
-* **Remote MCP Endpoint:** `https://era-server.tail3cb3be.ts.net/mcp` (public traffic arrives on the single HTTPS origin port 443 and is routed by the nginx router)
-* **OAuth 2.1 Issuer / Metadata Base:** `https://era-server.tail3cb3be.ts.net`
-* **Protected-Resource Metadata:** `https://era-server.tail3cb3be.ts.net/.well-known/oauth-protected-resource/mcp`
-* **Handshake Protocol:** RFC 8414 metadata discovery (`/.well-known/oauth-authorization-server`) + RFC 7591 Dynamic Client Registration (DCR) + Authorization Code Grant with PKCE (`S256`).
+Remote: point the client at `https://<your-host>/mcp` (or `/sse`) and give it its agent token as a Bearer token.
 
 ---
 
-## 🔐 OAuth 2.1 Authorization Server (Remote MCP Clients)
-
-ERA ERP includes a dedicated **OAuth 2.1 Authorization Server** container (`era-oauth`) providing standards-compliant discovery, registration, and authorization for remote Model Context Protocol (MCP) clients.
-
-### 🎯 Purpose & Client Compatibility
-Modern remote AI environments (such as **Google Gemini Spark**) cannot inject custom static headers during the Server-Sent Events (SSE) stream handshake and require standard OAuth 2.1 protocol flows for dynamic client registration and authorization code exchange. 
-
-The authorization server satisfies these requirements without compromising security:
-* **Google Gemini Spark & DCR Clients:** Full support via Dynamic Client Registration (RFC 7591) and Authorization Code Grant with PKCE.
-* **Simpler Clients & Local CLI:** The static bearer token (`MCP_AUTH_TOKEN`) remains concurrently supported directly on the MCP server for simpler integrations.
-
-### 📦 Source File & Entrypoint
-* **Source File:** [`backend/app/oauth_server.py`](backend/app/oauth_server.py)
-* **Runner Entrypoint:** Started via `backend/run.py`:
-  ```bash
-  python run.py --oauth-server --oauth-host 0.0.0.0 --oauth-port 10000
-  ```
-* **Container Execution:** Runs inside the `era-oauth` Docker container, which reuses the `era-backend` image with the dedicated OAuth entrypoint command above.
-
-### 🌐 Endpoints & Standards Specification
-
-The authorization server implements modern OAuth 2.1 and MCP security specifications:
-
-| Standard / Role | Endpoint / URL | Description |
-| :--- | :--- | :--- |
-| **Issuer / Metadata Base** | `https://era-server.tail3cb3be.ts.net` | Canonical issuer URL and OAuth metadata base |
-| **RFC 8414 AS Metadata** | `/.well-known/oauth-authorization-server` | Authorization server capabilities, grant types, and endpoints |
-| **RFC 7517 JWKS** | `/.well-known/jwks.json` | Public cryptographic JSON Web Key Set for token validation |
-| **RFC 9728 Resource Metadata** | `https://era-server.tail3cb3be.ts.net/.well-known/oauth-protected-resource/mcp` | Protected-resource metadata advertising the OAuth server and scopes for MCP |
-| **Remote MCP Endpoint** | `https://era-server.tail3cb3be.ts.net/mcp` | Remote MCP endpoint exposed via single HTTPS origin (port 443) and routed by nginx router to port `8001` |
-| **Authorization Endpoint** | `/authorize` | Interactive consent and authorization code issuance |
-| **Token Endpoint** | `/token` | Code exchange for signed access and refresh tokens |
-| **Dynamic Registration (DCR)** | `/register` | RFC 7591 dynamic client registration endpoint |
-
-### 🛡️ Security Mechanisms
-* **Authorization Code with PKCE (RFC 7636):** Mandates Proof Key for Code Exchange using the `S256` code challenge method on all authorization code flows.
-* **Dynamic Client Registration Gated by Allowlist:** Dynamic Client Registration (RFC 7591) is strictly gated on an approved `redirect_uri` allowlist (`OAUTH_CLIENT_REDIRECT_URIS`). Any registration request presenting a redirect URI not explicitly listed in the allowlist is rejected immediately (**fail-closed**).
-* **Client ID Metadata Documents (CIMD) with SSRF Guard:** Supports client identification via HTTPS Client ID Metadata Documents. CIMD hostnames are checked against `OAUTH_CIMD_ALLOWED_HOSTS` (defaults to `accountlinking.google.com`). All resolved IP addresses are verified through an SSRF guard that blocks loopback, private, link-local, multicast, and reserved IP ranges.
-
-### 🚢 Container Stack & Port Allocation
-
-The ERA ERP production and local stack runs three application containers, plus a deployment-side nginx router:
-
-| Container | Host : Container Port | Service / Transport | Role & Entrypoint |
-| :--- | :--- | :--- | :--- |
-| **`era-frontend`** | `3000:80` | Web UI (Nginx + Vite) | Manufacturing dashboard, BOM visualizer, and WI authoring interface |
-| **`era-backend`** | `5000:5000`<br>`8001:8001` | Flask REST API<br>MCP Server (SSE) | Core business logic, Baserow data access, and low-level MCP SDK server (`backend/run.py`) |
-| **`era-oauth`** | `10000:10000`<br>*(internal / loopback-only)* | OAuth 2.1 Auth Server | RFC 8414 metadata, RFC 7591 DCR, CIMD, and PKCE (`backend/run.py --oauth-server`) |
-| **`era-router`**<br>*(deployment)* | `8080:8080`<br>*(internal / loopback-only)* | Reverse Proxy (`nginx:alpine`) | Single-origin front door: routes public HTTPS (443) traffic to `era-backend` (8001) and `era-oauth` (10000) |
-
-### Public Exposure & Ports
-
-- The only publicly exposed port is **443** (HTTPS), serving the single origin `https://era-server.tail3cb3be.ts.net`. Hosted MCP clients (such as Google Gemini Spark) reject an MCP URL that carries an explicit port, so the URL must be portless on the default 443.
-- Public traffic is terminated by Tailscale Funnel (443) and routed by the nginx `era-router` to the backend and OAuth services.
-- The legacy funnel ports 8443 (direct MCP) and 10000 (direct OAuth) were retired on 2026-09-20 because they duplicated what the single origin already serves.
-- Internal container ports (3000, 5000, 8001, 8080, 10000) are not reachable from the public internet.
-
----
-
-## 🐳 Docker Packaging & Execution
-
-The repository includes dedicated orchestration scripts for both **PowerShell** (Windows) and **Bash** (Linux/WSL/macOS).
-
-### Quick Start with Docker Compose
-
-Run containers with live builds:
+## 🐳 Running with Docker
 
 ```bash
 docker compose up --build -d
 ```
 
-### Using Provided Automation Scripts
+Or use the scripts, which check `.env` first:
 
-#### 1. Pack / Build Docker Images
-Builds container images (`era-backend:latest` and `era-frontend:latest`) without starting them (the `era-oauth` container uses the `era-backend` image with the dedicated `--oauth-server` entrypoint). You can optionally export them as `.tar` archives for distribution.
+| Task | PowerShell | Bash |
+| :--- | :--- | :--- |
+| Build images (optionally export `.tar`) | `.\scripts\Pack-Docker.ps1 [-Tag v1.0.0] [-ExportTar]` | `./scripts/Pack-Docker.sh [v1.0.0] [--export-tar]` |
+| Start the stack | `.\scripts\Run-Docker.ps1` | `./scripts/Run-Docker.sh` |
+| Stop the stack | `.\scripts\Run-Docker.ps1 -Down` | `./scripts/Run-Docker.sh down` |
 
-* **PowerShell (Windows):**
-  ```powershell
-  # Standard build
-  .\scripts\Pack-Docker.ps1
-
-  # Custom tag and export tar archives to ./dist-docker
-  .\scripts\Pack-Docker.ps1 -Tag "v1.0.0" -ExportTar
-  ```
-
-* **Bash (Linux / WSL / macOS):**
-  ```bash
-  # Standard build
-  ./scripts/Pack-Docker.sh
-
-  # Custom tag and export tar archives
-  ./scripts/Pack-Docker.sh v1.0.0 --export-tar
-  ```
-
-#### 2. Run / Stop Docker Containers
-Launches the full multi-container stack via Docker Compose, validating `.env` configuration automatically.
-
-* **PowerShell (Windows):**
-  ```powershell
-  # Start containers in background
-  .\scripts\Run-Docker.ps1
-
-  # Stop containers
-  .\scripts\Run-Docker.ps1 -Down
-  ```
-
-* **Bash (Linux / WSL / macOS):**
-  ```bash
-  # Start containers
-  ./scripts/Run-Docker.sh
-
-  # Stop containers
-  ./scripts/Run-Docker.sh down
-  ```
-
-Once running:
-- **Frontend Dashboard:** [http://localhost:3000](http://localhost:3000)
-- **Backend API:** [http://localhost:5000](http://localhost:5000)
-- **MCP Server (SSE):** [http://localhost:8001/sse](http://localhost:8001/sse)
-- **OAuth 2.1 Authorization Server:** [http://localhost:10000](http://localhost:10000)
+Then open the UI at <http://localhost:3000>. The API is on <http://localhost:5000> and MCP on <http://localhost:8001/mcp>.
 
 ---
 
 ## 💻 Local Development & Testing
 
-If developing natively without Docker:
+Run the backend (with MCP) and the Vite dev server together:
 
-### 1. Run Development Servers
-* **PowerShell:**
-  ```powershell
-  .\scripts\Run-Dev.ps1
-  ```
-  *Starts Python Flask backend (port 5000) with MCP Server (port 8001) and Vite development server (port 3000) concurrently. To launch the backend without MCP, run `python backend/run.py --NoMCP`. To start the standalone OAuth 2.1 server, run `python backend/run.py --oauth-server --oauth-port 10000`.*
+```bash
+./scripts/dev.sh                 # WSL: backend + frontend in a tmux session (also: backend, frontend, attach, stop, status)
+.\scripts\Run-Dev.ps1            # Windows: starts the same through WSL
+```
 
-### 2. Run Test Suite
-* **PowerShell:**
-  ```powershell
-  .\scripts\Run-Tests.ps1
-  ```
-  *Runs full backend unit & integration tests (`pytest` with coverage report) and frontend test suites (`vitest`).*
+Tests need no Baserow and no network; Baserow is faked.
+
+```bash
+cd backend && pip install -r requirements.txt && python -m pytest -q
+cd frontend && npm ci && npm test
+.\scripts\Run-Tests.ps1          # both, with a coverage report
+```
+
+GitHub Actions runs both suites on every push and pull request ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)). Contributor rules are in [AGENTS.md](AGENTS.md).
 
 ---
 
@@ -472,31 +291,29 @@ If developing natively without Docker:
 
 ```
 .
-├── .env.example               # Template for environment variables and Baserow config
-├── docker-compose.yml         # Three-container Docker Compose definition (frontend, backend, oauth)
+├── .env.example                 # Environment template
+├── docker-compose.yml           # backend + frontend
 ├── backend/
-│   ├── Dockerfile             # Python Flask & OAuth server container image
-│   ├── requirements.txt       # Python dependencies
-│   ├── run.py                 # Multi-service entrypoint (Flask API, MCP SSE/stdio, OAuth server)
-│   ├── app/                   # Backend application logic & Baserow API client
-│   │   ├── mcp_server.py      # Low-level MCP SDK server (14 domain tools, resources, prompts)
-│   │   ├── oauth_server.py    # OAuth 2.1 authorization server (RFC 8414, RFC 7591 DCR, CIMD)
-│   │   ├── baserow_client.py  # Baserow database client & schema manager
-│   │   ├── main.py            # Flask API app factory (all REST routes)
-│   │   ├── wi_export.py       # Work Instruction .docx export (inline image embedding)
-│   │   ├── inventory_report.py# Build-quantity inventory requirement report
-│   │   ├── backup_manager.py  # Baserow data backup/snapshot helper
-│   │   └── baserow_init.py    # Table discovery & schema initialization
-│   └── tests/                 # Backend pytest test suite
+│   ├── run.py                   # Entrypoint: Flask API, MCP (HTTP or stdio)
+│   ├── app/
+│   │   ├── main.py              # Flask app and REST routes
+│   │   ├── auth.py, auth_store.py   # Pocket ID sign-in, roles, sessions, agent tokens
+│   │   ├── mcp_server.py        # MCP tools, resources and prompts
+│   │   ├── mcp_write_guard.py   # dry_run, audit log and revert for writes
+│   │   ├── baserow_client.py    # Baserow API client and BOM logic
+│   │   ├── baserow_init.py      # Table discovery, schema check and seeding
+│   │   ├── backup_manager.py    # Baserow snapshots and restore
+│   │   ├── wi_export.py         # Work instruction .docx export
+│   │   ├── inventory_report.py  # Build-quantity inventory report (XLSX)
+│   │   └── migrate_*.py         # One-off Baserow data migrations
+│   ├── scripts/                 # One-off maintenance scripts
+│   └── tests/                   # pytest suite (with a fake Baserow)
 ├── frontend/
-│   ├── Dockerfile             # Multi-stage Vite build + Nginx production image
-│   ├── package.json           # Frontend dependencies & scripts
-│   ├── src/                   # Single-page UI modules & API client
-│   └── tests/                 # Frontend vitest suite
-├── scripts/
-│   ├── Pack-Docker.ps1 / .sh  # Image packaging and archiving scripts
-│   ├── Run-Docker.ps1 / .sh   # Docker deployment orchestration scripts
-│   ├── Run-Dev.ps1            # Local native development runner
-│   └── Run-Tests.ps1          # Comprehensive test runner
-└── README.md                  # Project documentation and setup guide
+│   ├── *.html                   # Pages: BOM explorer, settings, relation map, manufacturers
+│   ├── src/                     # Page scripts, API client, shared helpers
+│   └── tests/                   # vitest suite
+├── scripts/                     # Init, Docker, dev and test runners (PowerShell + Bash)
+├── LabView Implementation WIP/  # Earlier LabVIEW client, kept for reference
+├── VISION.md, AGENTS.md, TASKS.md, MCP-TOOL-BRIEF.md
+└── README.md
 ```
