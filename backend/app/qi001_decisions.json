@@ -1,0 +1,268 @@
+{
+  "_note": "QI-001 migration: owner decisions from dry run review v3 (Slava, 2026-12-09). Keys are 'PN Rev.X'. A decision overrides the Annex C.1 rules and the obsolete list. remove_bom_edges are deleted on --apply. Edit this file, not the code.",
+  "items": {
+    "20-00010 Rev.A": {
+      "state": "Development",
+      "disposition": "",
+      "why": "unused Unknown item, in use (review v3)"
+    },
+    "10-00005 Rev.A": {
+      "state": "Development",
+      "disposition": "",
+      "why": "unused Unknown item, in use (review v3)"
+    },
+    "70-00001 Rev.A": {
+      "state": "Development",
+      "disposition": "",
+      "why": "unused Unknown item, in use (review v3)"
+    },
+    "20-00053 Rev.A": {
+      "state": "Development",
+      "disposition": "",
+      "why": "unused Unknown item, in use (review v3)"
+    },
+    "20-00056 Rev.A": {
+      "state": "Development",
+      "disposition": "",
+      "why": "unused Unknown item, in use (review v3)"
+    },
+    "20-00058 Rev.A": {
+      "state": "Development",
+      "disposition": "",
+      "why": "unused Unknown item, in use (review v3)"
+    },
+    "40-00044 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "unused Unknown item, not used (review v3)"
+    },
+    "40-00045 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "unused Unknown item, not used (review v3)"
+    },
+    "40-00046 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "unused Unknown item, not used (review v3)"
+    },
+    "40-00047 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "unused Unknown item, not used (review v3)"
+    },
+    "40-00058 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "unused Unknown item, not used (review v3)"
+    },
+    "40-00071 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "unused Unknown item, not used (review v3)"
+    },
+    "40-00072 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "unused Unknown item, not used (review v3)"
+    },
+    "50-00005 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "moved to raw materials (review v3)"
+    },
+    "40-00006 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy EOL, no longer used (review v3)"
+    },
+    "30-00000 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy EOL, no longer used (review v3)"
+    },
+    "30-00001 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy EOL, no longer used (review v3)"
+    },
+    "30-00002 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy EOL, no longer used (review v3)"
+    },
+    "30-00003 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy EOL, no longer used (review v3)"
+    },
+    "30-00004 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy EOL, no longer used (review v3)"
+    },
+    "30-00005 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy EOL, no longer used (review v3)"
+    },
+    "30-00057 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy EOL, no longer used (review v3)"
+    },
+    "30-00058 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy EOL, no longer used (review v3)"
+    },
+    "30-00059 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy EOL, no longer used (review v3)"
+    },
+    "30-00069 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy EOL, no longer used (review v3)"
+    },
+    "20-00065 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy EOL, no longer used (review v3)"
+    },
+    "30-00053 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy EOL, no longer used (review v3)"
+    },
+    "30-00067 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy EOL, no longer used (review v3)"
+    },
+    "30-00013 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "replaced by 30-00085 / 30-00086 (review v3)"
+    },
+    "30-00014 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "replaced by 30-00085 / 30-00086 (review v3)"
+    },
+    "30-00068 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "replaced by 55-00014 (review v3)"
+    },
+    "50-00006 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "replaced by 55-00010 (review v3)"
+    },
+    "40-00078 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "replaced by 40-00162 (review v3)"
+    },
+    "90-00009 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "duplicate of 90-00014 (review v3)"
+    },
+    "20-00009 Rev.A": {
+      "state": "Development",
+      "disposition": "",
+      "why": "legacy EOL but in use (review v3)"
+    },
+    "50-00003 Rev.A": {
+      "state": "Development",
+      "disposition": "",
+      "why": "legacy EOL but in use (review v3)"
+    },
+    "50-00015 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "old harness revision, not used (review v3)"
+    },
+    "50-00015 Rev.B": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "old harness revision, not used (review v3)"
+    },
+    "50-00016 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "old harness revision, not used (review v3)"
+    },
+    "40-00015 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy Do Not Use, not covered by C.1 (review v3 suggestion)"
+    },
+    "20-00024 Rev.A": {
+      "state": "EOL",
+      "disposition": "Use up",
+      "why": "legacy Finish Stock, not covered by C.1 (review v3 suggestion)"
+    },
+    "40-00010 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy Do Not Use, not covered by C.1 (review v3 suggestion)"
+    },
+    "20-00021 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy Do Not Use, not covered by C.1 (review v3 suggestion)"
+    },
+    "40-00012 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy Do Not Use, not covered by C.1 (review v3 suggestion)"
+    },
+    "20-00023 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy Do Not Use, not covered by C.1 (review v3 suggestion)"
+    },
+    "40-00113 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy Do Not Use, not covered by C.1 (review v3 suggestion)"
+    },
+    "50-00013 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy Do Not Use, not covered by C.1 (review v3 suggestion)"
+    },
+    "20-00033 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy Do Not Use, not covered by C.1 (review v3 suggestion)"
+    },
+    "20-00064 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy Do Not Use, not covered by C.1 (review v3 suggestion)"
+    },
+    "40-00139 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy Do Not Use, not covered by C.1 (review v3 suggestion)"
+    },
+    "40-00001 Rev.A": {
+      "state": "Obsolete",
+      "disposition": "",
+      "why": "legacy Do Not Use, not covered by C.1 (review v3 suggestion)"
+    }
+  },
+  "remove_bom_edges": [
+    {
+      "edge_id": 482,
+      "child": "40-00089 Rev.A",
+      "parent": "50-00007 Rev.D",
+      "why": "Obsolete SMT LED, line removed (review v3)"
+    }
+  ]
+}

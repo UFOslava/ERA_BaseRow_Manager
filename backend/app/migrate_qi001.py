@@ -184,6 +184,44 @@ def _load_obsolete(path: str = OBSOLETE_LIST) -> dict:
     return {str(pn).strip(): reason for pn in data.get("part_numbers") or []}
 
 
+DECISIONS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "qi001_decisions.json")
+
+
+def _load_decisions(path: str = DECISIONS_FILE) -> dict:
+    """Owner decisions from the dry run review: {"items": {"PN Rev.X": {...}}, "remove_bom_edges": [...]}."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {"items": {}, "remove_bom_edges": []}
+    return {"items": data.get("items") or {}, "remove_bom_edges": data.get("remove_bom_edges") or []}
+
+
+def _apply_decisions(report: list, decisions: dict) -> list:
+    """Owner decisions override the Annex C.1 rules and the obsolete list. Returns unmatched keys."""
+    items = (decisions or {}).get("items") or {}
+    seen = set()
+    for entry in report:
+        key = f"{entry['pn']} Rev.{entry['rev']}" if entry.get("rev") else entry["pn"]
+        decision = items.get(key)
+        if not decision:
+            continue
+        seen.add(key)
+        state = decision.get("state") or entry["proposed_state"]
+        disposition = decision.get("disposition") or ""
+        entry.update(
+            proposed_state=state,
+            proposed_disposition=disposition,
+            rule="owner-decision",
+            reason=f"owner decision: {decision.get('why') or 'review'}",
+            needs_review=False,
+            review_list=None,
+            changes=state != entry["current_state"]
+            or (disposition or "") != (entry.get("current_disposition") or ""),
+        )
+    return sorted(set(items) - seen)
+
+
 def _link_ids(value) -> list:
     if not isinstance(value, list):
         return []
@@ -529,6 +567,7 @@ def _review_lists(report: list, approved: list, conflicts: list) -> dict:
         "eol": pick("eol"),
         "unknown": pick("unknown"),
         "obsolete": [r for r in report if r.get("rule") == "owner-obsolete"],
+        "owner_decisions": [r for r in report if r.get("rule") == "owner-decision"],
         "not_covered": pick("not_covered"),
         "aml_to_review": [p for p in approved if p.get("status") == AML_TO_REVIEW],
         "missing_manufacturer": [p for p in approved if p.get("status") == AML_MISSING],
@@ -849,7 +888,14 @@ def main(argv=None):
         rows, manufacturers, existing_approved, one_approved=one_approved_per_revision()
     )
     report = _propose_states(rows, edges, instructions, last_modified_field, obsolete=_load_obsolete())
-    conflicts = _conflicts(report, rows, edges, instructions)
+    decisions = _load_decisions()
+    unmatched = _apply_decisions(report, decisions)
+    if unmatched:
+        print(f"WARNING: owner decisions that match no item: {unmatched}")
+    edge_ids = {e.get("id") for e in edges}
+    removals = [r for r in decisions["remove_bom_edges"] if r.get("edge_id") in edge_ids]
+    removed_ids = {r["edge_id"] for r in removals}
+    conflicts = _conflicts(report, rows, [e for e in edges if e.get("id") not in removed_ids], instructions)
     review_lists = _review_lists(report, approved_proposals, conflicts)
     summary = _summary(report)
     needs_review = [r for r in report if r["needs_review"]]
@@ -867,6 +913,7 @@ def main(argv=None):
             "last_modified_source": last_modified_field or "none (the BOM table has no last-modified field)",
             "review_lists": {k: len(v) for k, v in review_lists.items()},
             "review": review_lists,
+            "bom_lines_to_remove": removals,
             "items": report,
             "approved_manufacturers": {
                 "proposed": len(approved_proposals),
@@ -879,6 +926,7 @@ def main(argv=None):
 
     print(f"Items: {len(report)}; rows to change: {sum(1 for r in report if r.get('changes'))}; "
           f"needs review: {len(needs_review)}")
+    print(f"BOM lines to remove (owner decision): {len(removals)}")
     print("Review lists: " + ", ".join(f"{k} {len(v)}" for k, v in review_lists.items()))
     for row in summary:
         print(f"  {row['from'] or '(empty)'} -> {row['to']}: {row['count']}")
@@ -896,6 +944,12 @@ def main(argv=None):
             os.getenv("BASEROW_TABLE_INSTRUCTIONS", "5770"), conflicts,
         )
         print(f"Re-pointed {repointed} BOM line(s) / WI step(s) to the newest revision.")
+        for removal in removals:
+            requests.delete(
+                f"{api_url}/api/database/rows/table/{os.getenv('BASEROW_TABLE_ASSEMBLY', '701')}/{removal['edge_id']}/",
+                headers=headers, timeout=15,
+            ).raise_for_status()
+        print(f"Removed {len(removals)} BOM line(s) by owner decision.")
         if approved_table_id:
             created = _apply_approved_manufacturers(api_url, headers, approved_table_id, approved_proposals)
             print(f"Created {created} approved-manufacturer row(s).")

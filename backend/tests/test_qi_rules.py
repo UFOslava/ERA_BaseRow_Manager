@@ -335,3 +335,37 @@ def test_red_on_development_items_is_advisory_unless_both_stay_in_use():
     assert binding["binding"]
     always = evaluate_assessment("30", "Development", answers, "always")
     assert always["binding"] and not always["missing"]
+
+def test_owner_decisions_override_rules():
+    from app.migrate_qi001 import _apply_decisions, _propose_states
+    rows = [
+        _row(1, "30-00013", "A", "EOL"),
+        _row(2, "20-00010", "A", "Unknown"),
+        _row(3, "40-00022", "A", "Production Use"),
+    ]
+    report = _propose_states(rows, [], [], obsolete={"40-00022": "SMT"})
+    decisions = {"items": {
+        "30-00013 Rev.A": {"state": "Obsolete", "why": "replaced"},
+        "20-00010 Rev.A": {"state": "Development"},
+        "40-00022 Rev.A": {"state": "Development"},
+        "99-99999 Rev.A": {"state": "Obsolete"},
+    }}
+    unmatched = _apply_decisions(report, decisions)
+    by_id = {r["id"]: r for r in report}
+    assert unmatched == ["99-99999 Rev.A"]
+    assert (by_id[1]["proposed_state"], by_id[1]["proposed_disposition"]) == ("Obsolete", "")
+    assert by_id[1]["review_list"] is None and not by_id[1]["needs_review"]
+    assert by_id[2]["proposed_state"] == "Development" and by_id[2]["changes"]
+    assert by_id[3]["proposed_state"] == "Development" and by_id[3]["rule"] == "owner-decision"
+
+
+def test_decisions_file_is_valid():
+    from app.migrate_qi001 import _load_decisions
+    from app.qi_rules import LIFECYCLE_STATES, is_valid_pn
+    data = _load_decisions()
+    assert data["items"]
+    for key, decision in data["items"].items():
+        pn, _, rev = key.partition(" Rev.")
+        assert is_valid_pn(pn) and rev
+        assert decision["state"] in LIFECYCLE_STATES
+    assert all(isinstance(r["edge_id"], int) for r in data["remove_bom_edges"])

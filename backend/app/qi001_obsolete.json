@@ -1,8 +1,7 @@
 {
-  "_note": "QI-001 migration: Part Numbers set to Obsolete (no use, no stock; history only). Slava, 2026-12-09: all SMT components go (resistors, capacitors, coils, semiconductors, LEDs, SMT board connectors such as HDMI/USB); they were added by mistake and are neither stocked nor ordered. Kept on purpose: RF shields (ordered), large through-hole connectors for the distribution board, hand-wound air coils. Every revision of a listed PN becomes Obsolete. Edit this list, not the code.",
+  "_note": "QI-001 migration: Part Numbers set to Obsolete (no use, no stock; history only). Slava, 2026-12-09: all SMT components go (resistors, capacitors, coils, semiconductors, LEDs, SMT board connectors such as HDMI/USB); they were added by mistake and are neither stocked nor ordered. Kept on purpose: RF shields (ordered), large through-hole connectors for the distribution board, hand-wound air coils. Every revision of a listed PN becomes Obsolete. Edit this list, not the code. Removed after review v3: 40-00017 and 40-00124 (still used on current boards).",
   "reason": "SMT component, not stocked or ordered (Slava 2026-12-09)",
   "part_numbers": [
-    "40-00017",
     "40-00020",
     "40-00022",
     "40-00023",
@@ -75,7 +74,6 @@
     "40-00108",
     "40-00109",
     "40-00110",
-    "40-00111",
-    "40-00124"
+    "40-00111"
   ]
 }
