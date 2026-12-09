@@ -127,7 +127,12 @@ What the backend keeps locally, in its two volumes:
 
 ### Production deployment
 
-The live stack runs from Dockge on the ERA server. Outside this repository it adds an `nginx:alpine` router on `127.0.0.1:8080`, published by Tailscale Funnel as one HTTPS origin on port 443. The router sends the MCP paths (`/mcp`, `/sse`, `/messages/`, `/health`) to the backend's port 8001. No other port is public.
+The live stack runs from Dockge on the ERA server, next to Baserow, which the backend reaches over a Docker network. Every container port is bound to `127.0.0.1`. Two front doors sit outside this repository:
+
+- **People:** a Caddy reverse proxy with Pocket ID serves the web UI over HTTPS, reachable only over Tailscale. The backend runs with `ERA_AUTH_MODE=on`.
+- **Agents:** an `nginx:alpine` router on `127.0.0.1:8080`, published by Tailscale Funnel on port 443, sends the MCP paths (`/mcp`, `/sse`, `/messages/`, `/health`) to the backend's port 8001. MCP is the only part of the tool on the public internet, and every call needs an agent token.
+
+**Merging to `main` deploys to production.** A timer on the server polls `origin/main` every 2 minutes, runs both test suites, and deploys only if they pass.
 
 ---
 
@@ -187,7 +192,7 @@ Sign-in is off by default. With `ERA_AUTH_MODE=on` (see [`backend/app/auth.py`](
 - People sign in with **Pocket ID** (OpenID Connect, authorization code flow with PKCE) at `/api/login`. Their role comes from their Pocket ID groups: `era-admin` > `era-editor` > `era-viewer`.
 - The browser holds only an HttpOnly session cookie. Sessions end after 2 hours idle or 12 hours after sign-in, and the role is re-checked with Pocket ID every hour.
 - Every REST route declares its minimum role; a route without one is refused. Writes also need the `X-ERA-Request` header.
-- **Agents** use per-agent MCP tokens, each with a role. An admin issues them with `POST /api/admin/agent-tokens` and revokes them with `DELETE /api/admin/agent-tokens/<id>`.
+- **Agents** use per-agent MCP tokens, each with a role. An admin issues them with `POST /api/admin/agent-tokens` and revokes them with `DELETE /api/admin/agent-tokens/<id>`. Only a SHA-256 hash of each token is stored. Agent writes are audited as `agent:<name>`. A viewer token gets the read tools; an editor adds the write and delete tools, `create_backup` and `revert_change` (its own changes only); an admin adds `restore_backup`.
 
 ---
 
