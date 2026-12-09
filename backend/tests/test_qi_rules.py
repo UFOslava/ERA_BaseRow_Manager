@@ -342,6 +342,8 @@ def test_owner_decisions_override_rules():
         _row(1, "30-00013", "A", "EOL"),
         _row(2, "20-00010", "A", "Unknown"),
         _row(3, "40-00022", "A", "Production Use"),
+        _row(4, "40-00001", "A", "Production Use"),
+        _row(5, "40-00001", "A", "Do Not Use (Discard)"),   # duplicate PN + revision
     ]
     report = _propose_states(rows, [], [], obsolete={"40-00022": "SMT"})
     decisions = {"items": {
@@ -349,6 +351,7 @@ def test_owner_decisions_override_rules():
         "20-00010 Rev.A": {"state": "Development"},
         "40-00022 Rev.A": {"state": "Development"},
         "99-99999 Rev.A": {"state": "Obsolete"},
+        "40-00001 Rev.A": {"state": "Obsolete", "id": 5},
     }}
     unmatched = _apply_decisions(report, decisions)
     by_id = {r["id"]: r for r in report}
@@ -357,6 +360,7 @@ def test_owner_decisions_override_rules():
     assert by_id[1]["review_list"] is None and not by_id[1]["needs_review"]
     assert by_id[2]["proposed_state"] == "Development" and by_id[2]["changes"]
     assert by_id[3]["proposed_state"] == "Development" and by_id[3]["rule"] == "owner-decision"
+    assert by_id[4]["proposed_state"] == "Development" and by_id[5]["proposed_state"] == "Obsolete"
 
 
 def test_decisions_file_is_valid():

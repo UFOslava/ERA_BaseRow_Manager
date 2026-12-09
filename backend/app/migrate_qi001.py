@@ -204,7 +204,7 @@ def _apply_decisions(report: list, decisions: dict) -> list:
     for entry in report:
         key = f"{entry['pn']} Rev.{entry['rev']}" if entry.get("rev") else entry["pn"]
         decision = items.get(key)
-        if not decision:
+        if not decision or (decision.get("id") is not None and decision["id"] != entry["id"]):
             continue
         seen.add(key)
         state = decision.get("state") or entry["proposed_state"]
