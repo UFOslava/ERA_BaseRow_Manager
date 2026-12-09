@@ -76,6 +76,7 @@ SELECT_FIELDS = {
         {"id": 4101, "value": "Approved"},
         {"id": 4102, "value": "Alternate"},
         {"id": 4103, "value": "Not approved"},
+        {"id": 4104, "value": "To review"},
     ]},
 }
 

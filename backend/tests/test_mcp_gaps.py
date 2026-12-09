@@ -852,6 +852,20 @@ def test_approved_manufacturer_crud_and_item_flags(env):
     )
     assert "already has" in duplicate["error"]
 
+    # D-07: one Approved MPN per item revision while the setting is on.
+    second = call(
+        "add_approved_manufacturer", part_number_or_id="40-00014 Rev.B",
+        manufacturer="Same Sky", mpn="CUI-1", status="Approved",
+    )
+    assert "one Approved MPN" in second["error"], second
+    review = call(
+        "add_approved_manufacturer", part_number_or_id="40-00014 Rev.B",
+        manufacturer="Same Sky", mpn="CUI-1", status="To review",
+    )
+    assert review.get("ok") is True, review
+    promote = call("update_approved_manufacturer", row_id=str(review["approved_manufacturer"]["id"]), status="Approved")
+    assert "one Approved MPN" in promote["error"], promote
+
     updated = call("update_approved_manufacturer", row_id=str(row_id), mpn="NMB-3110KL-A", status="Alternate")
     assert updated.get("ok") is True, updated
     assert row(fake, TABLE_APPROVED_MANUFACTURERS, row_id)["MPN"] == "NMB-3110KL-A"

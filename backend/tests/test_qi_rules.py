@@ -144,20 +144,91 @@ def test_description_may_not_be_empty():
     assert "must not be empty" in err
 
 
-def test_proposal_rules_map_legacy_states():
+def _row(i, pn, rev, state, desc="x", disp=None):
+    row = {"id": i, "Part Number": pn, "Revision": rev, "Item description": desc, "State": [{"value": state}]}
+    if disp:
+        row["Disposition"] = {"value": disp}
+    return row
+
+
+def test_annex_c1_mapping():
     from app.migrate_qi001 import _propose_states
     rows = [
-        {"id": 1, "Part Number": "50-00001", "Revision": "A", "Item description": "a", "State": [{"value": "Production Use"}]},
-        {"id": 2, "Part Number": "50-00002", "Revision": "A", "Item description": "b", "State": [{"value": "Engineerig Use"}]},
-        {"id": 3, "Part Number": "50-00003", "Revision": "A", "Item description": "c", "State": [{"value": "Finish Stock (Use Up)"}]},
-        {"id": 4, "Part Number": "50-00004", "Revision": "A", "Item description": "d", "State": [{"value": "Do Not Use (Discard)"}]},
-        {"id": 5, "Part Number": "50-00005", "Revision": "A", "Item description": "e", "State": [{"value": "EOL"}]},
-        {"id": 6, "Part Number": "50-00005", "Revision": "B", "Item description": "f", "State": [{"value": "Unknown"}]},
+        _row(1, "50-00001", "A", "Production Use"),          # latest, in use -> Development
+        _row(2, "50-00002", "A", "Engineerig Use"),          # latest, in use -> Development
+        _row(3, "50-00003", "A", "Finish Stock (Use Up)"),   # superseded by B -> Use up
+        _row(4, "50-00003", "B", "Production Use"),
+        _row(5, "50-00004", "A", "Do Not Use (Discard)"),    # superseded by B -> Scrap
+        _row(6, "50-00004", "B", "Engineerig Use"),
+        _row(7, "50-00005", "A", "Production Use"),          # rule 1 catches Production Use with a newer rev
+        _row(8, "50-00005", "B", "EOL"),                     # latest + EOL -> EOL, Use up, review
+        _row(9, "50-00006", "A", "Unknown"),                 # latest + Unknown -> kept, review
+        _row(10, "50-00007", "A", "Do Not Use (Discard)"),   # latest, disposition-only: not covered
+        _row(11, "50-00008", "A", "Superseded", disp="Rework"),
     ]
     report = {r["id"]: r for r in _propose_states(rows)}
-    assert report[1]["proposed_state"] == "Released" and report[1]["needs_review"]
+    assert report[1]["proposed_state"] == "Development" and not report[1]["needs_review"]
     assert report[2]["proposed_state"] == "Development"
     assert (report[3]["proposed_state"], report[3]["proposed_disposition"]) == ("Superseded", "Use up")
-    assert (report[4]["proposed_state"], report[4]["proposed_disposition"]) == ("Superseded", "Scrap")
-    assert report[5]["proposed_state"] == "Superseded"  # newer revision exists
-    assert report[6]["proposed_state"] == "Unknown" and report[6]["needs_review"]
+    assert (report[5]["proposed_state"], report[5]["proposed_disposition"]) == ("Superseded", "Scrap")
+    assert (report[7]["proposed_state"], report[7]["proposed_disposition"]) == ("Superseded", "Hold")
+    assert report[7]["review_list"] == "superseded_hold"
+    assert (report[8]["proposed_state"], report[8]["proposed_disposition"]) == ("EOL", "Use up")
+    assert report[8]["review_list"] == "eol"
+    assert report[9]["proposed_state"] == "Unknown" and report[9]["review_list"] == "unknown"
+    assert not report[9]["changes"]
+    assert report[10]["proposed_state"] == "Do Not Use (Discard)" and report[10]["review_list"] == "not_covered"
+    assert (report[11]["proposed_state"], report[11]["proposed_disposition"]) == ("Superseded", "Rework")
+    assert not report[11]["changes"]
+    # Nothing becomes Released (D-10 open).
+    assert all(r["proposed_state"] != "Released" for r in report.values())
+
+
+def test_unknown_items_carry_where_used_and_conflicts_are_reported():
+    from app.migrate_qi001 import _propose_states, _conflicts
+    rows = [
+        _row(1, "80-00000", "A", "Production Use"),
+        _row(2, "55-00010", "A", "Production Use"),
+        _row(3, "40-00001", "A", "Unknown"),
+        _row(4, "40-00002", "A", "Production Use"),   # superseded by rev B but still in a current BOM
+        _row(5, "40-00002", "B", "Production Use"),
+    ]
+    edges = [
+        {"id": 100, "Item": [{"id": 1}], "Contains": [{"id": 2}]},
+        {"id": 101, "Item": [{"id": 2}], "Contains": [{"id": 3}]},
+        {"id": 102, "Item": [{"id": 2}], "Contains": [{"id": 4}]},
+    ]
+    steps = [{"id": 900, "Parent Item": [{"id": 2}], "Toll Map": '[{"item_id": 4, "qty": 1, "toll": true}]'}]
+    report = _propose_states(rows, edges, steps)
+    unknown = next(r for r in report if r["id"] == 3)
+    assert unknown["where_used"]["parents"] == ["55-00010 Rev.A"]
+    assert unknown["where_used"]["top_products"] == ["80-00000 Rev.A"]
+    assert unknown["where_used"]["in_80_products"] is True
+
+    conflicts = _conflicts(report, rows, edges, steps)
+    assert [c["id"] for c in conflicts] == [4]
+    assert conflicts[0]["bom_edges"][0]["edge_id"] == 102
+    assert conflicts[0]["wi_steps"][0]["step_id"] == 900
+    assert conflicts[0]["used_by_current_parent"] is True
+
+
+def test_aml_proposals_use_to_review():
+    from app.migrate_qi001 import _propose_approved_manufacturers
+    bom = [
+        {"id": 1, "Part Number": "40-00001", "Revision": "A", "Manufacturer": [{"id": 5, "value": "TI"}],
+         "External Part Number": "LM317"},
+        {"id": 2, "Part Number": "40-00002", "Revision": "A", "External Part Number": "X1"},
+        {"id": 3, "Part Number": "40-00003", "Revision": "A", "Manufacturer": [{"id": 123, "value": "TBD"}]},
+        {"id": 4, "Part Number": "40-00004", "Revision": "A",
+         "Manufacturer": [{"id": 5, "value": "TI"}, {"id": 6, "value": "ST"}], "External Part Number": "Y"},
+    ]
+    props = _propose_approved_manufacturers(bom, [], [])
+    by_item = {}
+    for p in props:
+        by_item.setdefault(p["item_id"], []).append(p["status"])
+    assert by_item[1] == ["Approved"]
+    assert by_item[2] == ["To review"]
+    assert by_item[3] == ["To review"]
+    assert by_item[4] == ["To review", "To review"]
+    relaxed = _propose_approved_manufacturers(bom, [], [], one_approved=False)
+    assert [p["status"] for p in relaxed if p["item_id"] == 4] == ["Approved", "Approved"]

@@ -37,6 +37,21 @@ LEGACY_STATE_ALIASES = {
 # States in which an item must carry a disposition (and the only ones that may).
 STATES_REQUIRING_DISPOSITION = (STATE_SUPERSEDED, STATE_EOL)
 
+# ----------------------------------------------------------------------------- approved manufacturers (D-07)
+
+AML_APPROVED = "Approved"
+AML_TO_REVIEW = "To review"
+# "To review" marks a migrated row nobody has checked yet; "Not approved" would read as rejected.
+AML_STATUSES = (AML_APPROVED, "Alternate", "Not approved", AML_TO_REVIEW)
+ONE_APPROVED_SETTING = "ERA_AML_ONE_APPROVED_PER_REVISION"
+
+
+def one_approved_per_revision() -> bool:
+    """D-07 = C: at most one Approved MPN per item revision. A setting so it can be relaxed later."""
+    import os
+    return os.getenv(ONE_APPROVED_SETTING, "true").strip().lower() not in ("0", "false", "no", "off")
+
+
 # ----------------------------------------------------------------------------- disposition (D-09)
 
 DISPOSITION_OPTIONS = ("Use up", "Rework", "Scrap", "Return to supplier", "Hold")

@@ -43,7 +43,11 @@ from app import backup_manager
 from app import mcp_write_guard
 from app.mcp_write_guard import GuardedClient, write_tool
 from app.qi_rules import (
+    AML_APPROVED,
+    AML_STATUSES,
+    ONE_APPROVED_SETTING,
     DISPOSITION_OPTIONS,
+    one_approved_per_revision,
     LEGACY_STATE_ALIASES,
     STATE_DEVELOPMENT,
     STATE_RELEASED,
@@ -4374,7 +4378,26 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
     # TOOLS - APPROVED MANUFACTURERS (QI-001 D-07)
     # =========================================================================
 
-    _APPROVED_STATUSES = ("Approved", "Alternate", "Not approved")
+    _APPROVED_STATUSES = AML_STATUSES
+
+    def _status_value(row: Dict[str, Any]) -> str:
+        raw = row.get("Status")
+        if isinstance(raw, dict):
+            raw = raw.get("value")
+        return str(raw or "")
+
+    def _second_approved_error(item_id: Any, exclude_row_id: Any = None) -> Optional[str]:
+        """D-07 = C: one Approved MPN per item revision while the setting is on."""
+        if not one_approved_per_revision():
+            return None
+        for row in client.get_approved_manufacturers(item_id):
+            if str(row.get("id")) != str(exclude_row_id) and _status_value(row) == AML_APPROVED:
+                return (
+                    f"This item revision already has an Approved MPN (row {row.get('id')}). D-07 allows "
+                    "one Approved MPN per revision; a second source is a new PN. Set the other row to "
+                    f"another status first, or turn off {ONE_APPROVED_SETTING}."
+                )
+        return None
 
     @tool()
     def list_approved_manufacturers(part_number_or_id: str) -> str:
@@ -4427,7 +4450,8 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
             manufacturer: Manufacturer name or row ID.
             mpn: The manufacturer's full ordering code, including suffixes.
             suppliers: One or more supplier names or row IDs that source this MPN.
-            status: Approved (default), Alternate or Not approved.
+            status: Approved (default), Alternate, Not approved or To review. Only one Approved
+                    row per item revision while ERA_AML_ONE_APPROVED_PER_REVISION is on (D-07).
             evaluation_reference: Certificate/test-lab reference for critical components.
             source_url: Manufacturer product page for this MPN.
             dry_run: When true nothing is written; the response previews the write.
@@ -4457,6 +4481,10 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                         "error": "This item already has that manufacturer and MPN.",
                         "existing_row_id": row.get("id"),
                     })
+            if canonical_status == AML_APPROVED:
+                err = _second_approved_error(item["id"])
+                if err:
+                    return json.dumps({"error": err})
 
             payload = {
                 "Name": f"{item.get('Full PN') or item.get('Part Number')} / {manufacturer} / {mpn}".strip(" /"),
@@ -4496,7 +4524,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
             row_id: Approved Manufacturers row ID.
             mpn: New manufacturer ordering code.
             suppliers: Replacement supplier list (empty list clears).
-            status: Approved, Alternate or Not approved.
+            status: Approved, Alternate, Not approved or To review (one Approved per revision, D-07).
             evaluation_reference: Certificate/test-lab reference.
             source_url: Manufacturer product page.
             dry_run: When true nothing is written; the response previews the write.
@@ -4521,6 +4549,16 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
         if not payload:
             return json.dumps({"message": "No fields provided to update."})
         try:
+            if payload.get("Status") == AML_APPROVED:
+                current = next(
+                    (r for r in client.get_approved_manufacturers() if str(r.get("id")) == str(row_id)), None
+                )
+                if current is None:
+                    return json.dumps({"error": f"Approved Manufacturers row {row_id} not found."})
+                for item_id in _linked_ids(current.get("Item")):
+                    err = _second_approved_error(item_id, exclude_row_id=row_id)
+                    if err:
+                        return json.dumps({"error": err})
             updated = client.update_approved_manufacturer(row_id, payload)
             return json.dumps({
                 "ok": True,

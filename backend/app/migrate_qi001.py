@@ -28,9 +28,14 @@ from app.qi_rules import (
     LIFECYCLE_STATES,
     STATE_DEVELOPMENT,
     STATE_EOL,
+    STATE_OBSOLETE,
     STATE_RELEASED,
     STATE_SUPERSEDED,
+    AML_APPROVED,
+    AML_STATUSES,
+    AML_TO_REVIEW,
     canonical_state,
+    one_approved_per_revision,
     is_valid_revision,
     revision_sort_key,
 )
@@ -155,66 +160,174 @@ def _disposition_name(row: dict) -> str:
     return str(raw or "")
 
 
-def _propose_states(rows: list) -> list:
+# Legacy state values (pre QI-001) by meaning. "Engineerig Use" is the live misspelling.
+LEGACY_IN_USE = ("Production Use", "Engineerig Use", "Engineering Use")
+LEGACY_DISPOSITION = {
+    "Finish Stock (Use Up)": "Use up",
+    "Do Not Use (Discard)": "Scrap",
+}
+LEGACY_UNKNOWN = ("Unknown", "")
+TOP_PRODUCT_PREFIX = "80-"
+
+
+def _link_ids(value) -> list:
+    if not isinstance(value, list):
+        return []
+    return [v.get("id") if isinstance(v, dict) else v for v in value if v is not None]
+
+
+def _label(row: dict) -> str:
+    if not row:
+        return ""
+    pn = row.get("Part Number") or ""
+    rev = row.get("Revision") or ""
+    return f"{pn} Rev.{rev}" if rev else str(pn)
+
+
+def _last_modified(row: dict, last_modified_field: str = None):
+    """The row's last-modified time, from a 'last_modified' field when the BOM table has one."""
+    if last_modified_field and row.get(last_modified_field):
+        return row.get(last_modified_field)
+    return row.get("updated_on") or row.get("Last modified") or None
+
+
+def _where_used(rows: list, edges: list) -> dict:
+    """item id -> {"parents": [ids], "top": [ids]}. Top = ancestors that have no parent."""
+    parents = {}
+    for edge in edges or []:
+        pid = (_link_ids(edge.get("Item")) or [None])[0]
+        cid = (_link_ids(edge.get("Contains")) or [None])[0]
+        if pid and cid:
+            parents.setdefault(cid, set()).add(pid)
+
+    def tops(item_id):
+        out, seen, stack = set(), set(), list(parents.get(item_id, ()))
+        while stack:
+            cur = stack.pop()
+            if cur in seen:
+                continue
+            seen.add(cur)
+            up = parents.get(cur)
+            if up:
+                stack.extend(up)
+            else:
+                out.add(cur)
+        return out
+
+    return {
+        row["id"]: {"parents": sorted(parents.get(row["id"], ())), "top": sorted(tops(row["id"]))}
+        for row in rows if row.get("id") is not None
+    }
+
+
+def _wi_references(instructions: list) -> dict:
+    """item id -> [step ids] for every WI step that uses the item (not as its own Parent Item)."""
+    refs = {}
+    for step in instructions or []:
+        owner = set(_link_ids(step.get("Parent Item")))
+        used = set()
+        raw_toll = step.get("Toll Map")
+        try:
+            toll = json.loads(raw_toll) if isinstance(raw_toll, str) and raw_toll.strip() else (raw_toll or [])
+        except (TypeError, ValueError):
+            toll = []
+        for entry in toll if isinstance(toll, list) else []:
+            if isinstance(entry, dict):
+                used.add(entry.get("item_id") or entry.get("id"))
+        try:
+            tools = json.loads(step.get("Tool Map") or "[]")
+        except (TypeError, ValueError):
+            tools = []
+        for entry in tools if isinstance(tools, list) else []:
+            if isinstance(entry, dict):
+                used.add(entry.get("id"))
+        for field in ("Child Item", "Action Receiving Item", "Tool"):
+            used.update(_link_ids(step.get(field)))
+        for item_id in used - owner - {None}:
+            try:
+                item_id = int(item_id)
+            except (TypeError, ValueError):
+                continue
+            refs.setdefault(item_id, []).append(step.get("id"))
+    return refs
+
+
+def _propose_states(rows: list, edges: list = None, instructions: list = None,
+                    last_modified_field: str = None) -> list:
+    """
+    QI-001 Annex C.1, applied per item revision (Claude/Slava, 2026-11-19; D-10 open, so no
+    item becomes Released):
+
+    1. A newer revision of the same PN exists -> Superseded. Disposition: Finish Stock (Use Up)
+       -> Use up; Do Not Use (Discard) -> Scrap; any other legacy value -> Hold, for review.
+    2. Latest revision + legacy EOL -> EOL, disposition Use up, for review.
+    3. Latest revision + legacy Unknown -> keep the legacy value, for review with where-used.
+    4. Latest revision + Production Use / Engineerig Use -> Development.
+    5. Conflicts (reported by _conflicts): Superseded revisions still used by a BOM edge or WI step.
+
+    Rows already in a QI-001 state are kept. Latest revisions with a disposition-only legacy
+    value (Finish Stock / Do Not Use) are not covered by Annex C.1: kept and listed for review.
+    """
+    by_id = {r.get("id"): r for r in rows}
     by_pn = {}
     for row in rows:
         by_pn.setdefault(row.get("Part Number"), []).append(row)
-
-    def highest_id(pn):
-        candidates = by_pn.get(pn) or []
-        if not candidates:
-            return None
-        return max(candidates, key=lambda r: revision_sort_key(r.get("Revision") or ""))["id"]
+    usage = _where_used(rows, edges or [])
+    wi_refs = _wi_references(instructions or [])
 
     report = []
     for row in rows:
         current = _state_name(row)
+        existing_disp = _disposition_name(row)
         pn = row.get("Part Number") or ""
         rev = str(row.get("Revision") or "")
-        proposed = canonical_state(current) or current
-        disposition = ""
-        reason = ""
-        review = False
+        newer = [
+            other for other in (by_pn.get(pn) or [])
+            if other is not row
+            and revision_sort_key(str(other.get("Revision") or "")) > revision_sort_key(rev)
+        ]
+        proposed, disposition, rule, reason, review = current, existing_disp, "", "", False
+        review_list = None
 
-        if current == "Production Use":
-            proposed, reason = STATE_RELEASED, "legacy production state -> Released"
-            review = True
-            reason += "; set Released by / Released date"
-        elif current in ("Engineerig Use", "Engineering Use"):
-            proposed, reason = STATE_DEVELOPMENT, "design not released"
-        elif current == "Finish Stock (Use Up)":
-            proposed, disposition, reason = STATE_SUPERSEDED, "Use up", "disposition-only legacy state"
-        elif current == "Do Not Use (Discard)":
-            proposed, disposition, reason = STATE_SUPERSEDED, "Scrap", "disposition-only legacy state"
-        elif current == "EOL":
-            newer = any(
-                revision_sort_key(other.get("Revision") or "") > revision_sort_key(rev)
-                for other in (by_pn.get(pn) or [])
-                if other is not row
-            )
-            if newer:
-                proposed, disposition, reason = STATE_SUPERSEDED, "Hold", "replaced by a newer revision; confirm disposition"
-                review = True
+        if current in (STATE_SUPERSEDED, STATE_OBSOLETE):
+            rule, reason = "kept", "already a QI-001 state"
+            if current == STATE_SUPERSEDED and not existing_disp:
+                disposition, review, review_list = "Hold", True, "superseded_hold"
+                reason += "; disposition missing -> Hold"
+            if current == STATE_OBSOLETE:
+                disposition = ""
+        elif newer:
+            proposed, rule = STATE_SUPERSEDED, "C.1-1"
+            newest = max(newer, key=lambda r: revision_sort_key(str(r.get("Revision") or "")))
+            reason = f"newer revision exists ({_label(newest)})"
+            if current in LEGACY_DISPOSITION:
+                disposition = LEGACY_DISPOSITION[current]
+                reason += f"; legacy '{current}' -> {disposition}"
+            elif existing_disp:
+                reason += "; existing disposition kept"
             else:
-                proposed, disposition, reason = STATE_EOL, "Hold", "no successor; confirm disposition"
-                review = True
-        elif current in LIFECYCLE_STATES:
-            reason = "already a QI-001 state"
-            if current in (STATE_SUPERSEDED, STATE_EOL) and not _disposition_name(row):
-                review = True
-                reason += "; disposition missing"
+                disposition, review, review_list = "Hold", True, "superseded_hold"
+                reason += f"; legacy '{current or '(empty)'}' gives no disposition -> Hold, review"
+        elif current == STATE_EOL:
+            proposed, rule = STATE_EOL, "C.1-2"
+            disposition = existing_disp or "Use up"
+            reason, review, review_list = "latest revision, legacy EOL -> EOL, Use up", True, "eol"
+        elif current in LEGACY_UNKNOWN:
+            proposed, disposition, rule = current, "", "C.1-3"
+            reason, review, review_list = "latest revision, Unknown kept; classify by review", True, "unknown"
+        elif current in LEGACY_IN_USE:
+            proposed, disposition, rule = STATE_DEVELOPMENT, "", "C.1-4"
+            reason = f"latest revision, legacy '{current}' -> Development"
+        elif current in (STATE_DEVELOPMENT, STATE_RELEASED):
+            rule, reason, disposition = "kept", "already a QI-001 state", ""
+        elif current in LEGACY_DISPOSITION:
+            rule = "not-covered"
+            reason = f"latest revision with legacy '{current}' (no newer revision): not covered by Annex C.1, kept"
+            disposition, review, review_list = "", True, "not_covered"
         else:
-            reason = "unknown legacy state; review"
-            review = True
+            rule, reason = "not-covered", f"unrecognised state '{current}', kept"
+            disposition, review, review_list = "", True, "not_covered"
 
-        if proposed in (STATE_SUPERSEDED, STATE_EOL) and not disposition:
-            existing = _disposition_name(row)
-            disposition = existing or "Hold"
-            review = review or not existing
-
-        if highest_id(pn) == row.get("id") and current in ("Engineerig Use", "Engineering Use"):
-            review = True
-            reason += "; highest revision, release decision"
         if pn == "50-00024" and rev.upper() == "D":
             review = True
             reason += "; current controller board called out in D-08"
@@ -222,17 +335,92 @@ def _propose_states(rows: list) -> list:
             review = True
             reason += "; empty description"
 
-        report.append({
+        use = usage.get(row.get("id"), {"parents": [], "top": []})
+        entry = {
             "id": row.get("id"),
             "pn": pn,
             "rev": rev,
+            "description": str(row.get("Item description") or "").strip(),
             "current_state": current,
+            "current_disposition": existing_disp,
             "proposed_state": proposed,
             "proposed_disposition": disposition,
+            "rule": rule,
             "reason": reason,
             "needs_review": review,
-        })
+            "review_list": review_list,
+            "changes": proposed != current or (disposition or "") != (existing_disp or ""),
+        }
+        if review_list == "unknown":
+            entry["where_used"] = {
+                "parents": [_label(by_id.get(i)) or str(i) for i in use["parents"]],
+                "top_products": [_label(by_id.get(i)) or str(i) for i in use["top"]],
+                "in_80_products": any(
+                    str((by_id.get(i) or {}).get("Part Number") or "").startswith(TOP_PRODUCT_PREFIX)
+                    for i in use["top"]
+                ),
+                "wi_steps": len(wi_refs.get(row.get("id"), [])),
+            }
+            entry["last_modified"] = _last_modified(row, last_modified_field)
+        report.append(entry)
     return report
+
+
+def _conflicts(report: list, rows: list, edges: list, instructions: list) -> list:
+    """Annex C.1 rule 5: revisions proposed Superseded that a BOM edge or WI step still uses.
+
+    A parent that is itself Superseded is the old revision's history (add_revision keeps it), so
+    each reference says whether the parent stays current.
+    """
+    by_id = {r.get("id"): r for r in rows}
+    proposed = {r["id"]: r["proposed_state"] for r in report}
+    superseded = {i for i, st in proposed.items() if st == STATE_SUPERSEDED}
+    wi_refs = _wi_references(instructions or [])
+    steps_by_id = {s.get("id"): s for s in instructions or []}
+    out = []
+    for item_id in sorted(superseded):
+        edge_refs, step_refs = [], []
+        for edge in edges or []:
+            if item_id in _link_ids(edge.get("Contains")):
+                pid = (_link_ids(edge.get("Item")) or [None])[0]
+                edge_refs.append({
+                    "edge_id": edge.get("id"),
+                    "parent": _label(by_id.get(pid)) or str(pid),
+                    "parent_state": proposed.get(pid, ""),
+                })
+        for step_id in wi_refs.get(item_id, []):
+            step = steps_by_id.get(step_id) or {}
+            pid = (_link_ids(step.get("Parent Item")) or [None])[0]
+            step_refs.append({
+                "step_id": step_id,
+                "assembly": _label(by_id.get(pid)) or str(pid),
+                "assembly_state": proposed.get(pid, ""),
+            })
+        if edge_refs or step_refs:
+            current_parent = any(
+                r.get("parent_state", r.get("assembly_state")) not in (STATE_SUPERSEDED, STATE_OBSOLETE)
+                for r in edge_refs + step_refs
+            )
+            out.append({
+                "id": item_id,
+                "item": _label(by_id.get(item_id)),
+                "bom_edges": edge_refs,
+                "wi_steps": step_refs,
+                "used_by_current_parent": current_parent,
+            })
+    return out
+
+
+def _review_lists(report: list, approved: list, conflicts: list) -> dict:
+    pick = lambda name: [r for r in report if r.get("review_list") == name]
+    return {
+        "superseded_hold": pick("superseded_hold"),
+        "eol": pick("eol"),
+        "unknown": pick("unknown"),
+        "not_covered": pick("not_covered"),
+        "aml_to_review": [p for p in approved if p.get("status") == AML_TO_REVIEW],
+        "conflicts": conflicts,
+    }
 
 
 def _summary(report: list) -> list:
@@ -313,14 +501,32 @@ def _ensure_approved_table(api_url, headers, db_id, apply):
         table = resp.json()
 
     table_id = str(table["id"])
-    fields = {f.get("name") for f in _fields(api_url, headers, table_id)}
+    field_rows = _fields(api_url, headers, table_id)
+    fields = {f.get("name") for f in field_rows}
+    status_field = next((f for f in field_rows if f.get("name") == "Status"), None)
+    if status_field is not None:
+        have = {str(o.get("value") or "") for o in status_field.get("select_options") or []}
+        missing = [v for v in AML_STATUSES if v not in have]
+        if missing:
+            actions.append(f"add Status option(s) {missing}")
+            if apply:
+                options = [
+                    {k: o[k] for k in ("id", "value", "color") if k in o}
+                    for o in status_field.get("select_options") or []
+                ] + [{"value": v, "color": "light-gray"} for v in missing]
+                requests.patch(
+                    f"{api_url}/api/database/fields/{status_field['id']}/",
+                    headers=headers,
+                    json={"select_options": options},
+                    timeout=20,
+                ).raise_for_status()
     wanted = [
         {"name": "Item", "type": "link_row", "link_row_table_id": int(os.getenv("BASEROW_TABLE_BOM", "508"))},
         {"name": "Manufacturer", "type": "link_row", "link_row_table_id": int(os.getenv("BASEROW_TABLE_MANUFACTURERS", "683"))},
         {"name": "MPN", "type": "text"},
         {"name": "Suppliers", "type": "link_row", "link_row_table_id": int(os.getenv("BASEROW_TABLE_SUPPLIERS", "682"))},
         {"name": "Status", "type": "single_select",
-         "select_options": [{"value": s} for s in ("Approved", "Alternate", "Not approved")]},
+         "select_options": [{"value": s} for s in AML_STATUSES]},
         {"name": "Evaluation reference", "type": "text"},
         {"name": "Source URL", "type": "url"},
     ]
@@ -338,23 +544,33 @@ def _ensure_approved_table(api_url, headers, db_id, apply):
     return table_id, actions
 
 
-def _propose_approved_manufacturers(bom_rows, manufacturers, existing):
-    suppliers_by_mfg = {}
+TBD_MANUFACTURER_NAMES = ("tbd", "unknown", "n/a", "?")
+
+
+def _propose_approved_manufacturers(bom_rows, manufacturers, existing, one_approved=True):
+    """
+    Approved Manufacturers rows from the legacy Manufacturer / External Part Number / Source URL
+    fields (Claude, 2026-11-19, Q5 and D-07):
+    - no manufacturer on the item -> imported with an empty manufacturer, status "To review";
+    - the placeholder "TBD" manufacturer (ID 123) is itself a defect -> "To review";
+    - more than one manufacturer while only one Approved MPN per revision is allowed -> every
+      row of that item "To review" (a second source is a new PN);
+    - otherwise "Approved".
+    """
+    suppliers_by_mfg, mfg_names = {}, {}
     for mfg in manufacturers:
         links = mfg.get("Suppliers") or []
         suppliers_by_mfg[mfg["id"]] = [v.get("id") if isinstance(v, dict) else v for v in links]
+        mfg_names[mfg["id"]] = str(mfg.get("Name") or "")
 
     existing_keys = set()
     for row in existing:
-        keys = []
-        for link in row.get("Item") or []:
-            keys.append(link.get("id") if isinstance(link, dict) else link)
-        for mfg_link in row.get("Manufacturer") or []:
-            keys.append(mfg_link.get("id") if isinstance(mfg_link, dict) else mfg_link)
-        if keys:
-            existing_keys.add((keys[0] if keys else None,
-                               keys[1] if len(keys) > 1 else None,
-                               str(row.get("MPN") or "").strip().lower()))
+        item_id = (_link_ids(row.get("Item")) or [None])[0]
+        mfg_id = (_link_ids(row.get("Manufacturer")) or [None])[0]
+        existing_keys.add((item_id, mfg_id, str(row.get("MPN") or "").strip().lower()))
+
+    def is_tbd(mfg_id, name):
+        return mfg_id == 123 or str(name or "").strip().lower() in TBD_MANUFACTURER_NAMES
 
     proposals = []
     for item in bom_rows:
@@ -363,41 +579,41 @@ def _propose_approved_manufacturers(bom_rows, manufacturers, existing):
         source = str(item.get("Source URL") or "").strip()
         if not (mfg_links or mpn or source):
             continue
+        base = {
+            "item_id": item.get("id"),
+            "pn": item.get("Part Number"),
+            "rev": item.get("Revision"),
+            "description": str(item.get("Item description") or "").strip(),
+            "mpn": mpn,
+            "evaluation_reference": "",
+            "source_url": source,
+        }
         if not mfg_links:
-            proposals.append({
-                "item_id": item.get("id"),
-                "pn": item.get("Part Number"),
-                "rev": item.get("Revision"),
-                "manufacturer_id": None,
-                "manufacturer": "",
-                "mpn": mpn,
-                "supplier_ids": [],
-                "status": "Approved",
-                "evaluation_reference": "",
-                "source_url": source,
-                "needs_review": True,
-                "reason": "no manufacturer on the item; review before approving",
-            })
-            continue
-        for link in mfg_links:
-            mfg_id = link.get("id") if isinstance(link, dict) else link
-            mfg_name = link.get("value") if isinstance(link, dict) else ""
-            key = (item.get("id"), mfg_id, mpn.lower())
-            if key in existing_keys:
+            if (item.get("id"), None, mpn.lower()) in existing_keys:
                 continue
             proposals.append({
-                "item_id": item.get("id"),
-                "pn": item.get("Part Number"),
-                "rev": item.get("Revision"),
-                "manufacturer_id": mfg_id,
-                "manufacturer": mfg_name or str(mfg_id),
-                "mpn": mpn,
+                **base, "manufacturer_id": None, "manufacturer": "", "supplier_ids": [],
+                "status": AML_TO_REVIEW, "needs_review": True,
+                "reason": "MPN/source but no manufacturer on the item",
+            })
+            continue
+        several = one_approved and len(mfg_links) > 1
+        for link in mfg_links:
+            mfg_id = link.get("id") if isinstance(link, dict) else link
+            mfg_name = (link.get("value") if isinstance(link, dict) else "") or mfg_names.get(mfg_id, "")
+            if (item.get("id"), mfg_id, mpn.lower()) in existing_keys:
+                continue
+            if is_tbd(mfg_id, mfg_name):
+                status, reason = AML_TO_REVIEW, "placeholder manufacturer (TBD)"
+            elif several:
+                status = AML_TO_REVIEW
+                reason = f"{len(mfg_links)} manufacturers on one revision; D-07 allows one Approved MPN"
+            else:
+                status, reason = AML_APPROVED, "from the legacy Manufacturer / External Part Number / Source URL fields"
+            proposals.append({
+                **base, "manufacturer_id": mfg_id, "manufacturer": mfg_name or str(mfg_id),
                 "supplier_ids": suppliers_by_mfg.get(mfg_id, []),
-                "status": "Approved",
-                "evaluation_reference": "",
-                "source_url": source,
-                "needs_review": False,
-                "reason": "from the legacy Manufacturer / External Part Number / Source URL fields",
+                "status": status, "needs_review": status == AML_TO_REVIEW, "reason": reason,
             })
     return proposals
 
@@ -405,12 +621,11 @@ def _propose_approved_manufacturers(bom_rows, manufacturers, existing):
 def _apply_approved_manufacturers(api_url, headers, table_id, proposals):
     created = 0
     for p in proposals:
-        if p.get("manufacturer_id") is None:
-            continue
+        name = " / ".join(x for x in (f"{p['pn']} Rev.{p['rev']}", p.get("manufacturer") or "", p["mpn"]) if x)
         payload = {
-            "Name": f"{p['pn']} Rev.{p['rev']} / {p['manufacturer']} / {p['mpn']}".strip(" /"),
+            "Name": name,
             "Item": [p["item_id"]],
-            "Manufacturer": [p["manufacturer_id"]],
+            "Manufacturer": [p["manufacturer_id"]] if p.get("manufacturer_id") is not None else [],
             "MPN": p["mpn"],
             "Suppliers": p.get("supplier_ids") or [],
             "Status": p["status"],
@@ -440,6 +655,8 @@ def _apply_report(api_url, headers, bom_id, states_id, report):
     disp_field = fields.get("Disposition") or {}
     changed = 0
     for item in report:
+        if not item.get("changes"):
+            continue
         row_id = item["id"]
         proposed = item["proposed_state"]
         state_id = states.get(proposed)
@@ -501,11 +718,20 @@ def main(argv=None):
     print(f"Approved Manufacturers schema actions: {approved_actions or 'none'}")
 
     rows = _all_rows(api_url, headers, bom_id)
+    edges = _all_rows(api_url, headers, os.getenv("BASEROW_TABLE_ASSEMBLY", "701"))
+    instructions = _all_rows(api_url, headers, os.getenv("BASEROW_TABLE_INSTRUCTIONS", "5770"))
+    last_modified_field = next(
+        (f.get("name") for f in _fields(api_url, headers, bom_id) if f.get("type") == "last_modified"), None
+    )
     manufacturers_id = _table_id(api_url, headers, db_id, "BASEROW_TABLE_MANUFACTURERS", "Manufacturers")
     manufacturers = _all_rows(api_url, headers, manufacturers_id)
     existing_approved = _all_rows(api_url, headers, approved_table_id) if approved_table_id else []
-    approved_proposals = _propose_approved_manufacturers(rows, manufacturers, existing_approved)
-    report = _propose_states(rows)
+    approved_proposals = _propose_approved_manufacturers(
+        rows, manufacturers, existing_approved, one_approved=one_approved_per_revision()
+    )
+    report = _propose_states(rows, edges, instructions, last_modified_field)
+    conflicts = _conflicts(report, rows, edges, instructions)
+    review_lists = _review_lists(report, approved_proposals, conflicts)
     summary = _summary(report)
     needs_review = [r for r in report if r["needs_review"]]
 
@@ -516,16 +742,25 @@ def main(argv=None):
             "apply": bool(args.apply),
             "total": len(report),
             "needs_review": len(needs_review),
+            "mapping": "QI-001 Annex C.1 (2026-11-19); no item becomes Released (D-10 open)",
             "summary": summary,
+            "rows_to_change": sum(1 for r in report if r.get("changes")),
+            "last_modified_source": last_modified_field or "none (the BOM table has no last-modified field)",
+            "review_lists": {k: len(v) for k, v in review_lists.items()},
+            "review": review_lists,
             "items": report,
             "approved_manufacturers": {
                 "proposed": len(approved_proposals),
                 "needs_review": sum(1 for p in approved_proposals if p.get("needs_review")),
+                "by_status": dict(Counter(p["status"] for p in approved_proposals)),
+                "one_approved_per_revision": one_approved_per_revision(),
                 "items": approved_proposals,
             },
         }, f, indent=2)
 
-    print(f"Items: {len(report)}; needs review: {len(needs_review)}")
+    print(f"Items: {len(report)}; rows to change: {sum(1 for r in report if r.get('changes'))}; "
+          f"needs review: {len(needs_review)}")
+    print("Review lists: " + ", ".join(f"{k} {len(v)}" for k, v in review_lists.items()))
     for row in summary:
         print(f"  {row['from'] or '(empty)'} -> {row['to']}: {row['count']}")
     print(
