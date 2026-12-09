@@ -2,6 +2,28 @@ import pytest
 from unittest.mock import patch, MagicMock
 from app.baserow_client import BaserowClient
 
+
+def _rows_by_table(instructions, bom, assembly):
+    """
+    requests.get side effect that answers by table id in the URL. get_instruction_set_details
+    fetches the three tables in parallel threads, so a fixed-order side_effect list hands the
+    responses out in whatever order the threads happen to run.
+    """
+    client = BaserowClient()
+    by_table = {
+        str(client.table_instructions): instructions,
+        str(client.table_bom): bom,
+        str(client.table_assembly): assembly,
+    }
+
+    def answer(url, *args, **kwargs):
+        for table_id, response in by_table.items():
+            if f"/table/{table_id}/" in url:
+                return response
+        raise AssertionError(f"unexpected GET {url}")
+
+    return answer
+
 @patch('app.baserow_client.requests.get')
 def test_baserow_client_get_bom_tree(mock_get):
     mock_bom_resp = MagicMock()
@@ -374,7 +396,7 @@ def test_get_instruction_set_details_blackbox(mock_get):
         "next": None
     }
 
-    mock_get.side_effect = [mock_instructions, mock_bom, mock_assembly]
+    mock_get.side_effect = _rows_by_table(mock_instructions, mock_bom, mock_assembly)
 
     client = BaserowClient()
     client._instructions_fields_checked = True
@@ -431,7 +453,7 @@ def test_get_instruction_set_details_non_blackbox_no_instructions_explodes(mock_
         "next": None
     }
 
-    mock_get.side_effect = [mock_instructions, mock_bom, mock_assembly]
+    mock_get.side_effect = _rows_by_table(mock_instructions, mock_bom, mock_assembly)
 
     client = BaserowClient()
     client._instructions_fields_checked = True
@@ -484,7 +506,7 @@ def test_get_instruction_set_details_toll(mock_get):
         "next": None
     }
 
-    mock_get.side_effect = [mock_instructions, mock_bom, mock_assembly]
+    mock_get.side_effect = _rows_by_table(mock_instructions, mock_bom, mock_assembly)
 
     client = BaserowClient()
     client._instructions_fields_checked = True
@@ -543,7 +565,7 @@ def test_get_instruction_set_details_toll_map_dict_format(mock_get):
         ],
         "next": None
     }
-    mock_get.side_effect = [mock_instructions, mock_bom, mock_assembly]
+    mock_get.side_effect = _rows_by_table(mock_instructions, mock_bom, mock_assembly)
     client = BaserowClient()
     client._instructions_fields_checked = True
     details = client.get_instruction_set_details(10, 1)
@@ -602,7 +624,7 @@ def test_get_instruction_set_details_toll_map_string_qty(mock_get):
         ],
         "next": None
     }
-    mock_get.side_effect = [mock_instructions, mock_bom, mock_assembly]
+    mock_get.side_effect = _rows_by_table(mock_instructions, mock_bom, mock_assembly)
     client = BaserowClient()
     client._instructions_fields_checked = True
     details = client.get_instruction_set_details(10, 1)
