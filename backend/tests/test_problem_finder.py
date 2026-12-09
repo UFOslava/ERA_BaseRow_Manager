@@ -26,7 +26,7 @@ BOM_ROWS = [
     # Real manufacturer next to TBD -> fine
     {"id": 4, "Part Number": "40-00004", "Full PN": "40-00004 Rev.A", "External Part Number": "X1",
      "Manufacturer": _mfg("TBD", "Murata"), "State": []},
-    # Custom part (30-) with TBD -> outside the rule's categories
+    # Custom part (30-) with TBD -> flagged too (TBD counts in every category)
     {"id": 5, "Part Number": "30-00005", "Full PN": "30-00005 Rev.A", "Manufacturer": _mfg("TBD"), "State": []},
     # EOL COTS with an MPN and no manufacturer -> skipped
     {"id": 6, "Part Number": "40-00006", "Full PN": "40-00006 Rev.A", "External Part Number": "OLD-1",
@@ -74,7 +74,7 @@ def test_shipped_missing_manufacturer_rule(tmp_path):
 
     problems, details = scanner.compute(_Client(), defs)
     flagged = sorted(pid for pid, names in problems.items() if "Missing Manufacturer" in names)
-    assert flagged == [1, 2, 3, 8]
+    assert flagged == [1, 2, 3, 5, 8]
     assert details[2][0] == {"id": "missing_manufacturer", "name": "Missing Manufacturer",
                              "detail": "placeholder manufacturer (TBD)"}
     assert details[8][0]["detail"] == "source link but no manufacturer"
@@ -142,11 +142,11 @@ def test_mcp_find_bom_problems(problem_client):
         server = create_mcp_server(problem_client)
         res = await server.call_tool("find_bom_problems", {"definition_id": "missing_manufacturer"})
         data = json.loads(res.content[0].text)
-        assert data["total"] == 4
+        assert data["total"] == 5
         group = data["definitions"][0]
         assert group["id"] == "missing_manufacturer"
         assert [i["full_pn"] for i in group["items"]] == [
-            "20-00002 Rev.A", "20-00003 Rev.A", "20-00008 Rev.A", "40-00001 Rev.A"]
+            "20-00002 Rev.A", "20-00003 Rev.A", "20-00008 Rev.A", "30-00005 Rev.A", "40-00001 Rev.A"]
         assert group["items"][0]["state"] == "Unknown"
 
         res = await server.call_tool("find_bom_problems", {"definition_id": "missing_manufacturer", "category": "40"})
