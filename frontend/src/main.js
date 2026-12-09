@@ -1396,10 +1396,12 @@ async function showItemPage(itemId) {
     if (problemsAlertBox && problemsList) {
       problemsList.innerHTML = '';
       const problems = item["problems"] || [];
+      const details = item["problem_details"] || [];
       if (problems.length > 0) {
-        problems.forEach(prob => {
+        problems.forEach((prob, i) => {
           const li = document.createElement('li');
-          li.textContent = prob;
+          const d = details.find(x => x && x.name === prob) || details[i];
+          li.textContent = d && d.detail ? `${prob}: ${d.detail}` : prob;
           problemsList.appendChild(li);
         });
         problemsAlertBox.style.display = 'flex';

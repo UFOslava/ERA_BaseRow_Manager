@@ -511,6 +511,36 @@ const PROBLEM_FIELD_CONFIGS = {
     type: 'binary',
     label: 'Has all images'
   },
+  'has_stale_revision': {
+    type: 'binary',
+    label: 'Uses an outdated revision'
+  },
+  'Manufacturer': {
+    type: 'text',
+    label: 'Manufacturer',
+    placeholder: 'Manufacturer name...'
+  },
+  'has_manufacturer': {
+    type: 'binary',
+    label: 'Has a real manufacturer (not TBD)'
+  },
+  'has_placeholder_manufacturer': {
+    type: 'binary',
+    label: 'Has the TBD placeholder manufacturer'
+  },
+  'has_sourcing_info': {
+    type: 'binary',
+    label: 'Has MPN or source link'
+  },
+  'pn_prefix': {
+    type: 'text',
+    label: 'PN prefix',
+    placeholder: 'e.g. 40'
+  },
+  'is_retired': {
+    type: 'binary',
+    label: 'Is EOL or Do Not Use'
+  },
   'Price per unit': {
     type: 'numeric',
     label: 'Price per unit',
@@ -525,6 +555,7 @@ function getFieldConfig(field) {
   if (field === 'blackbox') return PROBLEM_FIELD_CONFIGS['Blackbox'];
   if (field === 'bom_equilibrium' || field === 'bom_balance' || field === 'BOM equilibrium (balance)' || field === 'BOM Equilibrium (Balance)') return PROBLEM_FIELD_CONFIGS['bom_equilibrium'];
   if (field === 'has_all_images' || field === 'Has all images' || field === 'has_all_photos' || field === 'Has all photos') return PROBLEM_FIELD_CONFIGS['has_all_images'];
+  if (field === 'Has Stale Revision' || field === 'has_stale_revision_refs' || field === 'stale_revision') return PROBLEM_FIELD_CONFIGS['has_stale_revision'];
   if (field === 'Price' || field === 'price' || field === 'Price per unit' || field === 'price_per_unit') return PROBLEM_FIELD_CONFIGS['Price per unit'];
   return PROBLEM_FIELD_CONFIGS[field] || { type: 'text', label: field || 'Part Number', placeholder: 'Value...' };
 }
@@ -692,6 +723,7 @@ function buildRuleUI(node, parentGroup = null, onUpdate, definitionId = null) {
     if (currentField === 'blackbox') currentField = 'Blackbox';
     if (currentField === 'BOM equilibrium (balance)' || currentField === 'bom_balance') currentField = 'bom_equilibrium';
     if (currentField === 'Has all images' || currentField === 'has_all_photos') currentField = 'has_all_images';
+    if (currentField === 'Has Stale Revision' || currentField === 'has_stale_revision_refs' || currentField === 'stale_revision') currentField = 'has_stale_revision';
     if (currentField === 'Price' || currentField === 'price' || currentField === 'price_per_unit') currentField = 'Price per unit';
     
     const currentConfig = getFieldConfig(currentField);
@@ -712,6 +744,13 @@ function buildRuleUI(node, parentGroup = null, onUpdate, definitionId = null) {
       <option value="has_photos">Has photos</option>
       <option value="bom_equilibrium">BOM equilibrium (balance)</option>
       <option value="has_all_images">Has all images</option>
+      <option value="has_stale_revision">Uses an outdated revision</option>
+      <option value="Manufacturer">Manufacturer</option>
+      <option value="has_manufacturer">Has a real manufacturer (not TBD)</option>
+      <option value="has_placeholder_manufacturer">Has the TBD placeholder manufacturer</option>
+      <option value="has_sourcing_info">Has MPN or source link</option>
+      <option value="pn_prefix">PN prefix</option>
+      <option value="is_retired">Is EOL or Do Not Use</option>
     `;
     fieldSelect.value = currentField;
     fieldSelect.addEventListener('change', (e) => {
@@ -1006,6 +1045,13 @@ function renderProblemsEditor() {
     
     card.appendChild(header);
     
+    if (isExpanded && definition.description) {
+      const desc = document.createElement('p');
+      desc.className = 'tab-description problem-def-description';
+      desc.textContent = definition.description;
+      card.appendChild(desc);
+    }
+
     if (isExpanded) {
       const ruleUI = buildRuleUI(definition.rule, null, () => {
         renderProblemsEditor();
