@@ -873,7 +873,11 @@ def test_two_subsequent_backups_capture_additions_and_removals(mock_schema):
         def tname_for(table_id):
             return next(t for t, i in mock_schema["tables"].items() if str(i["id"]) == str(table_id))
 
-        def fake_post(url, headers=None, json=None, timeout=None):
+        def fake_post(url, headers=None, json=None, files=None, timeout=None, **kwargs):
+            if "/upload-file/" in url:
+                m = MagicMock(); m.status_code = 200
+                m.json.return_value = {"name": "uploaded", "url": "http://img/restored"}
+                return m
             tid = re.search(r"/table/(\d+)/", url).group(1)
             new_id = next_id[0]; next_id[0] += 1
             row = dict(json or {}); row["id"] = new_id
@@ -901,6 +905,7 @@ def test_two_subsequent_backups_capture_additions_and_removals(mock_schema):
             res = restore_backup(B["backup_id"], "http://localhost:7070", "tok")
         assert res["success"] is True
         assert res["restored_counts"]["BOM"] == 2
+        assert res["attachments_restored"] == 2
         live_pns = sorted(r["Part Number"] for r in live["BOM"].values())
         assert live_pns == ["10-001", "10-003"], live_pns  # addition restored, removal NOT resurrected
 
@@ -910,3 +915,664 @@ def test_two_subsequent_backups_capture_additions_and_removals(mock_schema):
         pruned = prune_orphan_blobs(tmpdir)
         assert not os.path.exists(get_blob_path(b_hash, tmpdir))
         assert any(b_hash in p for p in pruned), pruned
+
+
+def test_restore_backup_incremental_attachment_restoration(mock_schema):
+    """
+    Incremental-v1 restore:
+    A row with an attachment whose blob exists in _blobs/:
+      (a) the blob bytes were POSTed to /api/user-files/upload-file/ (field 'file')
+      (b) the row was PATCHed with the uploaded file object for that column
+      (c) attachments_restored == 1
+      (d) no dangling old URL was written to initial row POST
+    """
+    import hashlib
+    with tempfile.TemporaryDirectory() as tmpdir:
+        blob_bytes = b"real_binary_image_data_incremental"
+        blob_hash = hashlib.sha256(blob_bytes).hexdigest()
+
+        # Write blob to _blobs/
+        blob_path = get_blob_path(blob_hash, tmpdir)
+        os.makedirs(os.path.dirname(blob_path), exist_ok=True)
+        with open(blob_path, "wb") as bf:
+            bf.write(blob_bytes)
+
+        # Write thin ZIP
+        zip_path = os.path.join(tmpdir, "backup_inc_att.zip")
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("manifest.json", json.dumps({
+                "backup_id": "backup_inc_att",
+                "storage_format": "incremental-v1",
+                "metrics": {"total_rows_count": 1}
+            }))
+            zf.writestr("attachments/index.json", json.dumps([
+                {
+                    "safe_key": "BOM_1_circuit.png",
+                    "name": "circuit.png",
+                    "url": "http://img.internal/circuit.png",
+                    "hash": blob_hash,
+                    "size": len(blob_bytes)
+                }
+            ]))
+            bom_table = {
+                "table_id": "508",
+                "rows": [
+                    {
+                        "id": 1,
+                        "Part Number": "10-999",
+                        "Image": [{"url": "http://img.internal/circuit.png", "name": "circuit.png"}]
+                    }
+                ]
+            }
+            zf.writestr("tables/BOM.json", json.dumps(bom_table))
+
+        post_calls = []
+        def fake_post(url, headers=None, json=None, files=None, timeout=None, **kwargs):
+            call_info = {"url": url, "headers": headers, "json": json, "files": files}
+            post_calls.append(call_info)
+            m = MagicMock()
+            m.status_code = 200
+            if "/upload-file/" in url:
+                m.json.return_value = {
+                    "size": len(blob_bytes),
+                    "mime_type": "image/png",
+                    "is_image": True,
+                    "url": "http://baserow/media/user_files/new_circuit.png",
+                    "name": "new_circuit.png",
+                    "original_name": "circuit.png"
+                }
+            else:
+                m.json.return_value = {"id": 777}
+            return m
+
+        patch_calls = []
+        def fake_patch(url, headers=None, json=None, timeout=None, **kwargs):
+            patch_calls.append({"url": url, "headers": headers, "json": json})
+            m = MagicMock()
+            m.status_code = 200
+            return m
+
+        with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
+             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.create_backup", return_value={"backup_id": "backup_safety_inc"}), \
+             patch("app.backup_manager.fetch_all_table_rows", return_value=[]), \
+             patch("requests.post", side_effect=fake_post), \
+             patch("requests.delete") as mock_del, \
+             patch("requests.patch", side_effect=fake_patch):
+            
+            res = restore_backup("backup_inc_att", "http://localhost:7070", "test_tok")
+
+        # Verify response
+        assert res["success"] is True
+        # (c) attachments_restored == 1
+        assert res["attachments_restored"] == 1
+        assert res["restored_counts"]["BOM"] == 1
+        assert res["attachments_by_table"]["BOM"] == 1
+
+        # (a) the blob bytes were POSTed to /api/user-files/upload-file/ (field 'file')
+        upload_calls = [c for c in post_calls if "/api/user-files/upload-file/" in c["url"]]
+        assert len(upload_calls) == 1
+        assert "file" in upload_calls[0]["files"]
+        filename, uploaded_bytes = upload_calls[0]["files"]["file"]
+        assert filename == "circuit.png"
+        assert uploaded_bytes == blob_bytes
+
+        # (b) the row was PATCHed with the uploaded file object for that column
+        row_patch_calls = [c for c in patch_calls if "/api/database/rows/table/508/777/" in c["url"]]
+        assert len(row_patch_calls) == 1
+        assert "Image" in row_patch_calls[0]["json"]
+        assert row_patch_calls[0]["json"]["Image"] == [{
+            "size": len(blob_bytes),
+            "mime_type": "image/png",
+            "is_image": True,
+            "url": "http://baserow/media/user_files/new_circuit.png",
+            "name": "new_circuit.png",
+            "original_name": "circuit.png"
+        }]
+
+        # (d) no dangling old URL was written
+        create_row_calls = [c for c in post_calls if "/api/database/rows/table/508/" in c["url"]]
+        assert len(create_row_calls) == 1
+        assert "Image" not in create_row_calls[0]["json"]
+        assert "http://img.internal/circuit.png" not in json.dumps(create_row_calls[0]["json"])
+
+
+def test_restore_backup_legacy_attachment_restoration(mock_schema):
+    """
+    Legacy FAT ZIP restore:
+    Attachment body bytes come from the embedded attachments/<safe_key> entry.
+      (a) the bytes were POSTed to /api/user-files/upload-file/ (field 'file')
+      (b) the row was PATCHed with the uploaded file object for that column
+      (c) attachments_restored == 1
+      (d) no dangling old URL was written to initial row POST
+    """
+    with tempfile.TemporaryDirectory() as tmpdir:
+        legacy_bytes = b"legacy_fat_zip_photo_bytes_999"
+
+        # Write legacy FAT ZIP (bodies inside zip under attachments/<safe_key>)
+        zip_path = os.path.join(tmpdir, "backup_legacy_att.zip")
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("manifest.json", json.dumps({
+                "backup_id": "backup_legacy_att",
+                "storage_format": "legacy",
+                "metrics": {"total_rows_count": 1}
+            }))
+            # safe_key: <table_name>_<old_row_id>_<file_name>
+            zf.writestr("attachments/BOM_42_part_photo.jpg", legacy_bytes)
+            bom_table = {
+                "table_id": "508",
+                "rows": [
+                    {
+                        "id": 42,
+                        "Part Number": "10-042",
+                        "Image": [{"url": "http://legacy.baserow/media/part_photo.jpg", "name": "part_photo.jpg"}]
+                    }
+                ]
+            }
+            zf.writestr("tables/BOM.json", json.dumps(bom_table))
+
+        post_calls = []
+        def fake_post(url, headers=None, json=None, files=None, timeout=None, **kwargs):
+            call_info = {"url": url, "headers": headers, "json": json, "files": files}
+            post_calls.append(call_info)
+            m = MagicMock()
+            m.status_code = 200
+            if "/upload-file/" in url:
+                m.json.return_value = {
+                    "size": len(legacy_bytes),
+                    "name": "new_part_photo.jpg",
+                    "url": "http://baserow/media/user_files/new_part_photo.jpg"
+                }
+            else:
+                m.json.return_value = {"id": 842}
+            return m
+
+        patch_calls = []
+        def fake_patch(url, headers=None, json=None, timeout=None, **kwargs):
+            patch_calls.append({"url": url, "headers": headers, "json": json})
+            m = MagicMock()
+            m.status_code = 200
+            return m
+
+        with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
+             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.create_backup", return_value={"backup_id": "backup_safety_leg"}), \
+             patch("app.backup_manager.fetch_all_table_rows", return_value=[]), \
+             patch("requests.post", side_effect=fake_post), \
+             patch("requests.delete") as mock_del, \
+             patch("requests.patch", side_effect=fake_patch):
+            
+            res = restore_backup("backup_legacy_att", "http://localhost:7070", "test_tok")
+
+        assert res["success"] is True
+        assert res["attachments_restored"] == 1
+        assert res["restored_counts"]["BOM"] == 1
+        assert res["attachments_by_table"]["BOM"] == 1
+
+        upload_calls = [c for c in post_calls if "/api/user-files/upload-file/" in c["url"]]
+        assert len(upload_calls) == 1
+        assert "file" in upload_calls[0]["files"]
+        filename, uploaded_bytes = upload_calls[0]["files"]["file"]
+        assert filename == "part_photo.jpg"
+        assert uploaded_bytes == legacy_bytes
+
+        row_patch_calls = [c for c in patch_calls if "/api/database/rows/table/508/842/" in c["url"]]
+        assert len(row_patch_calls) == 1
+        assert "Image" in row_patch_calls[0]["json"]
+        assert row_patch_calls[0]["json"]["Image"][0]["name"] == "new_part_photo.jpg"
+
+        create_row_calls = [c for c in post_calls if "/api/database/rows/table/508/" in c["url"]]
+        assert len(create_row_calls) == 1
+        assert "Image" not in create_row_calls[0]["json"]
+        assert "http://legacy.baserow/media/part_photo.jpg" not in json.dumps(create_row_calls[0]["json"])
+
+
+def test_restore_backup_link_relations_and_attachments_coexist(mock_schema):
+    """
+    Assert link-relation second pass still works and row counts unchanged
+    when both link relations and attachments are present.
+    """
+    import hashlib
+    import re
+    with tempfile.TemporaryDirectory() as tmpdir:
+        blob_bytes = b"blob_data_for_bom_image"
+        blob_hash = hashlib.sha256(blob_bytes).hexdigest()
+
+        blob_path = get_blob_path(blob_hash, tmpdir)
+        os.makedirs(os.path.dirname(blob_path), exist_ok=True)
+        with open(blob_path, "wb") as bf:
+            bf.write(blob_bytes)
+
+        zip_path = os.path.join(tmpdir, "backup_links_and_att.zip")
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("manifest.json", json.dumps({
+                "backup_id": "backup_links_and_att",
+                "storage_format": "incremental-v1",
+                "metrics": {"total_rows_count": 2}
+            }))
+            zf.writestr("attachments/index.json", json.dumps([
+                {
+                    "safe_key": "BOM_101_schematic.png",
+                    "name": "schematic.png",
+                    "url": "http://img.internal/schematic.png",
+                    "hash": blob_hash,
+                    "size": len(blob_bytes)
+                }
+            ]))
+            mfg_table = {
+                "table_id": "683",
+                "rows": [{"id": 50, "Name": "VendorAlpha"}]
+            }
+            bom_table = {
+                "table_id": "508",
+                "rows": [
+                    {
+                        "id": 101,
+                        "Part Number": "10-101",
+                        "Manufacturer": [{"id": 50, "value": "VendorAlpha"}],
+                        "Image": [{"url": "http://img.internal/schematic.png", "name": "schematic.png"}]
+                    }
+                ]
+            }
+            zf.writestr("tables/Manufacturers.json", json.dumps(mfg_table))
+            zf.writestr("tables/BOM.json", json.dumps(bom_table))
+
+        new_ids = {"683": 3001, "508": 4001}
+        post_calls = []
+        def fake_post(url, headers=None, json=None, files=None, timeout=None, **kwargs):
+            post_calls.append({"url": url, "json": json, "files": files})
+            m = MagicMock(); m.status_code = 200
+            if "/upload-file/" in url:
+                m.json.return_value = {"name": "restored_schematic.png", "url": "http://baserow/media/restored.png"}
+            else:
+                tid = re.search(r"/table/(\d+)/", url).group(1)
+                m.json.return_value = {"id": new_ids[tid]}
+            return m
+
+        patch_calls = []
+        def fake_patch(url, headers=None, json=None, timeout=None, **kwargs):
+            patch_calls.append({"url": url, "json": json})
+            m = MagicMock(); m.status_code = 200
+            return m
+
+        with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
+             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.create_backup", return_value={"backup_id": "backup_safety_link"}), \
+             patch("app.backup_manager.fetch_all_table_rows", return_value=[]), \
+             patch("requests.post", side_effect=fake_post), \
+             patch("requests.delete") as mock_del, \
+             patch("requests.patch", side_effect=fake_patch):
+            
+            res = restore_backup("backup_links_and_att", "http://localhost:7070", "test_tok")
+
+        assert res["success"] is True
+        assert res["restored_counts"]["Manufacturers"] == 1
+        assert res["restored_counts"]["BOM"] == 1
+        assert res["attachments_restored"] == 1
+
+        # Check Pass 2: Manufacturer link relation was remapped to new ID 3001
+        link_patches = [c for c in patch_calls if "/api/database/rows/table/508/4001/" in c["url"] and "Manufacturer" in c["json"]]
+        assert len(link_patches) == 1
+        assert link_patches[0]["json"]["Manufacturer"] == [3001]
+
+        # Check Pass 3: Attachment was restored
+        att_patches = [c for c in patch_calls if "/api/database/rows/table/508/4001/" in c["url"] and "Image" in c["json"]]
+        assert len(att_patches) == 1
+        assert att_patches[0]["json"]["Image"][0]["name"] == "restored_schematic.png"
+
+
+def test_restore_backup_missing_blob_warns_and_succeeds(mock_schema, caplog):
+    """
+    Negative case: missing blob -> warning logged + attachments_restored not incremented
+    + restore still succeeds.
+    """
+    import logging
+    with tempfile.TemporaryDirectory() as tmpdir:
+        # Incremental backup referencing a blob hash that DOES NOT exist in _blobs/
+        missing_hash = "0000000000000000000000000000000000000000000000000000000000000000"
+
+        zip_path = os.path.join(tmpdir, "backup_missing_blob.zip")
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("manifest.json", json.dumps({
+                "backup_id": "backup_missing_blob",
+                "storage_format": "incremental-v1",
+                "metrics": {"total_rows_count": 1}
+            }))
+            zf.writestr("attachments/index.json", json.dumps([
+                {
+                    "safe_key": "BOM_1_missing.png",
+                    "name": "missing.png",
+                    "url": "http://img.internal/missing.png",
+                    "hash": missing_hash,
+                    "size": 500
+                }
+            ]))
+            bom_table = {
+                "table_id": "508",
+                "rows": [
+                    {
+                        "id": 1,
+                        "Part Number": "10-MISSING",
+                        "Image": [{"url": "http://img.internal/missing.png", "name": "missing.png"}]
+                    }
+                ]
+            }
+            zf.writestr("tables/BOM.json", json.dumps(bom_table))
+
+        post_calls = []
+        def fake_post(url, headers=None, json=None, files=None, timeout=None, **kwargs):
+            post_calls.append({"url": url, "json": json, "files": files})
+            m = MagicMock(); m.status_code = 200
+            m.json.return_value = {"id": 999}
+            return m
+
+        with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
+             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.create_backup", return_value={"backup_id": "backup_safety_miss"}), \
+             patch("app.backup_manager.fetch_all_table_rows", return_value=[]), \
+             patch("requests.post", side_effect=fake_post), \
+             patch("requests.delete") as mock_del, \
+             patch("requests.patch") as mock_patch:
+            
+            with caplog.at_level(logging.WARNING):
+                res = restore_backup("backup_missing_blob", "http://localhost:7070", "test_tok")
+
+        assert res["success"] is True
+        assert res["restored_counts"]["BOM"] == 1
+        assert res["attachments_restored"] == 0
+
+        # Upload should NEVER have been called since blob was missing
+        upload_calls = [c for c in post_calls if "/api/user-files/upload-file/" in c["url"]]
+        assert len(upload_calls) == 0
+
+        # PATCH for attachment should not have been called
+        mock_patch.assert_not_called()
+
+        # Warning logged about missing blob
+        assert any("Blob file missing" in record.message for record in caplog.records)
+
+
+def test_restore_backup_upload_500_warns_and_continues(mock_schema, caplog):
+    """
+    Negative case: upload response with status_code 500 must NOT be counted as restored
+    and must be handled gracefully (warning logged + continue restore).
+    """
+    import hashlib
+    import logging
+    with tempfile.TemporaryDirectory() as tmpdir:
+        blob_bytes1 = b"failing_blob_data_500"
+        blob_hash1 = hashlib.sha256(blob_bytes1).hexdigest()
+        blob_path1 = get_blob_path(blob_hash1, tmpdir)
+        os.makedirs(os.path.dirname(blob_path1), exist_ok=True)
+        with open(blob_path1, "wb") as bf:
+            bf.write(blob_bytes1)
+
+        blob_bytes2 = b"successful_blob_data_200"
+        blob_hash2 = hashlib.sha256(blob_bytes2).hexdigest()
+        blob_path2 = get_blob_path(blob_hash2, tmpdir)
+        os.makedirs(os.path.dirname(blob_path2), exist_ok=True)
+        with open(blob_path2, "wb") as bf:
+            bf.write(blob_bytes2)
+
+        zip_path = os.path.join(tmpdir, "backup_upload_500.zip")
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("manifest.json", json.dumps({
+                "backup_id": "backup_upload_500",
+                "storage_format": "incremental-v1",
+                "metrics": {"total_rows_count": 2}
+            }))
+            zf.writestr("attachments/index.json", json.dumps([
+                {
+                    "safe_key": "BOM_1_failing.png",
+                    "name": "failing.png",
+                    "url": "http://img.internal/failing.png",
+                    "hash": blob_hash1,
+                    "size": len(blob_bytes1)
+                },
+                {
+                    "safe_key": "BOM_2_success.png",
+                    "name": "success.png",
+                    "url": "http://img.internal/success.png",
+                    "hash": blob_hash2,
+                    "size": len(blob_bytes2)
+                }
+            ]))
+            bom_table = {
+                "table_id": "508",
+                "rows": [
+                    {
+                        "id": 1,
+                        "Part Number": "10-FAIL",
+                        "Image": [{"url": "http://img.internal/failing.png", "name": "failing.png"}]
+                    },
+                    {
+                        "id": 2,
+                        "Part Number": "10-OK",
+                        "Image": [{"url": "http://img.internal/success.png", "name": "success.png"}]
+                    }
+                ]
+            }
+            zf.writestr("tables/BOM.json", json.dumps(bom_table))
+
+        post_calls = []
+        def fake_post(url, headers=None, json=None, files=None, timeout=None, **kwargs):
+            post_calls.append({"url": url, "json": json, "files": files})
+            m = MagicMock()
+            if "/upload-file/" in url:
+                filename = files["file"][0] if files and "file" in files else ""
+                if filename == "failing.png":
+                    m.status_code = 500
+                    m.text = "Internal Server Error"
+                else:
+                    m.status_code = 200
+                    m.json.return_value = {"name": "success.png", "url": "http://baserow/media/success.png"}
+            else:
+                m.status_code = 200
+                m.json.return_value = {"id": 800 + len(post_calls)}
+            return m
+
+        patch_calls = []
+        def fake_patch(url, headers=None, json=None, timeout=None, **kwargs):
+            patch_calls.append({"url": url, "json": json})
+            m = MagicMock()
+            m.status_code = 200
+            return m
+
+        with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
+             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.create_backup", return_value={"backup_id": "backup_safety_500"}), \
+             patch("app.backup_manager.fetch_all_table_rows", return_value=[]), \
+             patch("requests.post", side_effect=fake_post), \
+             patch("requests.delete") as mock_del, \
+             patch("requests.patch", side_effect=fake_patch):
+            
+            with caplog.at_level(logging.WARNING):
+                res = restore_backup("backup_upload_500", "http://localhost:7070", "test_tok")
+
+        # 1. Restore succeeded overall (handled gracefully)
+        assert res["success"] is True
+        # 2. Both rows restored
+        assert res["restored_counts"]["BOM"] == 2
+        # 3. Only the successful attachment is counted as restored (failing 500 is NOT counted)
+        assert res["attachments_restored"] == 1
+        assert res["attachments_by_table"]["BOM"] == 1
+
+        # 4. Upload was attempted for both
+        upload_calls = [c for c in post_calls if "/api/user-files/upload-file/" in c["url"]]
+        assert len(upload_calls) == 2
+
+        # 5. Row 1 (failing upload) was NOT patched with attachments; Row 2 (successful upload) was patched
+        assert len(patch_calls) == 1
+        assert patch_calls[0]["json"]["Image"][0]["name"] == "success.png"
+
+        # 6. Warning logged for the 500 upload failure
+        assert any("Upload failed for failing.png" in record.message and "500" in record.message for record in caplog.records)
+
+
+
+# ------------------------------------------------------------------ audit log in backups
+
+def _audit_line(change_id):
+    return json.dumps({"change_id": change_id, "tool": "update_item", "writes": []}) + "\n"
+
+
+def test_backup_includes_audit_log_snapshot(mock_schema, isolated_audit_log):
+    # Two whole entries plus a half-written third one (an append still in progress).
+    isolated_audit_log.write_text(_audit_line("c1") + _audit_line("c2") + '{"change_id": "c3", "to')
+    with tempfile.TemporaryDirectory() as tmpdir:
+        with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
+             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.fetch_all_table_rows", return_value=[{"id": 1, "Name": "x"}]):
+            manifest = create_backup(api_url="http://localhost:7070", token="t")
+
+            assert manifest["metrics"]["audit_log_included"] is True
+            assert manifest["metrics"]["audit_log_entries"] == 2
+            zip_path = os.path.join(tmpdir, manifest["filename"])
+            with zipfile.ZipFile(zip_path) as zf:
+                archived = zf.read("audit/audit_log.jsonl").decode("utf-8")
+            assert [json.loads(l)["change_id"] for l in archived.splitlines()] == ["c1", "c2"]
+
+            # The downloadable self-contained archive carries it too.
+            full_path = materialize_full_archive(manifest["backup_id"], os.path.join(tmpdir, "full.zip"))
+            with zipfile.ZipFile(full_path) as zf:
+                assert zf.read("audit/audit_log.jsonl").decode("utf-8") == archived
+
+
+def test_backup_without_audit_log(mock_schema, isolated_audit_log):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
+             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.fetch_all_table_rows", return_value=[]):
+            manifest = create_backup(api_url="http://localhost:7070", token="t")
+            assert manifest["metrics"]["audit_log_included"] is False
+            assert manifest["metrics"]["audit_log_entries"] == 0
+            with zipfile.ZipFile(os.path.join(tmpdir, manifest["filename"])) as zf:
+                assert "audit/audit_log.jsonl" not in zf.namelist()
+
+
+def test_backup_with_audit_log_disabled(mock_schema, monkeypatch):
+    monkeypatch.setenv("ERA_AUDIT_LOG", "off")
+    with tempfile.TemporaryDirectory() as tmpdir:
+        with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
+             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.fetch_all_table_rows", return_value=[]):
+            manifest = create_backup(api_url="http://localhost:7070", token="t")
+            assert manifest["metrics"]["audit_log_included"] is False
+
+
+def test_restore_keeps_live_audit_log_and_reports_archived_entries(mock_schema, isolated_audit_log):
+    live_log = _audit_line("old") + _audit_line("after_backup")
+    isolated_audit_log.write_text(live_log)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
+             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.create_backup", return_value={"backup_id": "safety"}), \
+             patch("app.backup_manager.fetch_all_table_rows", return_value=[]), \
+             patch("requests.post") as mock_post, \
+             patch("requests.delete"), \
+             patch("requests.patch"):
+            mock_post.return_value.status_code = 200
+            mock_post.return_value.json.return_value = {"id": 7}
+            with zipfile.ZipFile(os.path.join(tmpdir, "b_audit.zip"), "w") as zf:
+                zf.writestr("manifest.json", json.dumps({"backup_id": "b_audit"}))
+                zf.writestr("tables/BOM.json", json.dumps({"rows": [{"id": 1, "Part Number": "10-00001"}]}))
+                zf.writestr("audit/audit_log.jsonl", _audit_line("old"))
+
+            result = restore_backup("b_audit", "http://localhost:7070", "t")
+
+            assert result["success"] is True
+            assert result["audit_log_entries_in_backup"] == 1
+            assert isolated_audit_log.read_text() == live_log
+
+
+def test_restore_resolves_links_against_their_target_table(mock_schema):
+    """BOM row 5 and Manufacturers row 5 are different rows: a link must map within its target table."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
+             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.create_backup", return_value={"backup_id": "safety"}), \
+             patch("app.backup_manager.fetch_all_table_rows", return_value=[]), \
+             patch("requests.get") as mock_get, \
+             patch("requests.post") as mock_post, \
+             patch("requests.delete"), \
+             patch("requests.patch") as mock_patch:
+
+            def fields_impl(url, headers=None, timeout=None):
+                resp = MagicMock(status_code=200)
+                if "/fields/table/508/" in url:
+                    resp.json.return_value = [
+                        {"name": "Manufacturer", "type": "link_row", "link_row_table_id": 683},
+                        {"name": "Supplier", "type": "link_row", "link_row_table_id": 682},
+                    ]
+                elif "/fields/table/701/" in url:
+                    resp.json.return_value = [{"name": "Item", "type": "link_row", "link_row_table_id": 508}]
+                else:
+                    resp.json.return_value = []
+                return resp
+            mock_get.side_effect = fields_impl
+
+            new_ids = {("683", "Acme"): 1001, ("508", "10-00005"): 2005, ("701", "edge"): 3009}
+
+            def post_impl(url, headers=None, json=None, timeout=None):
+                resp = MagicMock(status_code=200)
+                table_id = url.split("/table/")[1].split("/")[0]
+                key = json.get("Name") or json.get("Part Number") or "edge"
+                resp.json.return_value = {"id": new_ids[(table_id, key)]}
+                return resp
+            mock_post.side_effect = post_impl
+            mock_patch.return_value.status_code = 200
+
+            with zipfile.ZipFile(os.path.join(tmpdir, "b_links.zip"), "w") as zf:
+                zf.writestr("manifest.json", json.dumps({"backup_id": "b_links"}))
+                zf.writestr("tables/Manufacturers.json", json.dumps({"rows": [{"id": 5, "Name": "Acme"}]}))
+                # The BOM row also has old id 5; Supplier table 682 is not in the backup.
+                zf.writestr("tables/BOM.json", json.dumps({"rows": [{
+                    "id": 5, "Part Number": "10-00005",
+                    "Manufacturer": [{"id": 5, "value": "Acme"}],
+                    "Supplier": [{"id": 77, "value": "Kept as is"}],
+                }]}))
+                # Assembly edge links to BOM row 5, not to Manufacturers row 5 (restored first).
+                zf.writestr("tables/Assembly.json", json.dumps({"rows": [{
+                    "id": 9, "Item": [{"id": 5, "value": "10-00005"}],
+                }]}))
+
+            result = restore_backup("b_links", "http://localhost:7070", "t")
+
+            assert result["unresolved_links"] == 0
+            link_patches = [c.kwargs["json"] for c in mock_patch.call_args_list if "/table/508/2005/" in c.args[0]]
+            assert link_patches == [{"Manufacturer": [1001], "Supplier": [77]}]
+            edge_patches = [c.kwargs["json"] for c in mock_patch.call_args_list if "/table/701/3009/" in c.args[0]]
+            assert edge_patches == [{"Item": [2005]}]
+
+
+def test_restore_keeps_multiple_select_ids_and_guards_unreadable_fields(mock_schema):
+    """A multiple-select value looks like a link list; its option ids must be kept, not remapped."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
+             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.create_backup", return_value={"backup_id": "safety"}), \
+             patch("app.backup_manager.fetch_all_table_rows", return_value=[]), \
+             patch("requests.get") as mock_get, \
+             patch("requests.post") as mock_post, \
+             patch("requests.delete"), \
+             patch("requests.patch") as mock_patch:
+            mock_get.return_value.status_code = 200
+            mock_get.return_value.json.return_value = [{"name": "Tags", "type": "multiple_select"}]
+            mock_post.return_value.status_code = 200
+            mock_post.return_value.json.return_value = {"id": 500}
+            mock_patch.return_value.status_code = 200
+            with zipfile.ZipFile(os.path.join(tmpdir, "b_sel.zip"), "w") as zf:
+                zf.writestr("manifest.json", json.dumps({"backup_id": "b_sel"}))
+                zf.writestr("tables/BOM.json", json.dumps({"rows": [
+                    {"id": 1, "Part Number": "10-00001", "Tags": [{"id": 31, "value": "ROHS", "color": "blue"}]}
+                ]}))
+            result = restore_backup("b_sel", "http://localhost:7070", "t")
+            assert result["unresolved_links"] == 0
+            assert mock_patch.call_args_list[0].kwargs["json"] == {"Tags": [31]}
+
+            # If the field list cannot be read, an id is only mapped when it is unambiguous.
+            mock_get.return_value.status_code = 500
+            mock_patch.reset_mock()
+            result = restore_backup("b_sel", "http://localhost:7070", "t")
+            assert result["unresolved_links"] == 1
+            assert mock_patch.call_args_list == []

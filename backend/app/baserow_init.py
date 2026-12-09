@@ -5,6 +5,8 @@ import logging
 import requests
 from dotenv import load_dotenv
 
+from app.baserow_client import state_name_variants
+
 logger = logging.getLogger(__name__)
 
 # Base schema definition for all tables used by ERA ERP
@@ -161,7 +163,7 @@ DEFAULT_PN_CATEGORIES = [
 
 DEFAULT_STATES = [
     {"Name": "Production Use", "Color": "#00FF00"},
-    {"Name": "Engineerig Use", "Color": "hsl(210, 75%, 50%)"},
+    {"Name": "Engineering Use", "Color": "hsl(210, 75%, 50%)"},
     {"Name": "Unknown", "Color": "hsl(0, 0%, 60%)"},
     {"Name": "Finish Stock (Use Up)", "Color": "hsl(38, 95%, 50%)"},
     {"Name": "EOL", "Color": "hsl(25, 75%, 45%)"},
@@ -895,9 +897,10 @@ def seed_default_data(api_url, token_or_jwt_headers, table_ids):
         try:
             resp = requests.get(f"{api_url}/api/database/rows/table/{states_id}/?user_field_names=true&size=200", headers=token_or_jwt_headers, timeout=10)
             if resp.status_code == 200:
-                existing = {str(r.get("Name")) for r in resp.json().get("results", []) if r.get("Name")}
+                existing = {str(r.get("Name")).strip().lower() for r in resp.json().get("results", []) if r.get("Name")}
                 for st in DEFAULT_STATES:
-                    if st["Name"] not in existing:
+                    # A table that still has the old "Engineerig Use" spelling already has this state.
+                    if not any(v.lower() in existing for v in state_name_variants(st["Name"])):
                         requests.post(f"{api_url}/api/database/rows/table/{states_id}/?user_field_names=true", headers=token_or_jwt_headers, json=st, timeout=10)
                         seeded_info.append(f"Item State: {st['Name']}")
         except Exception as e:

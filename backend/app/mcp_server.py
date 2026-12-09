@@ -37,6 +37,8 @@ from app.baserow_client import (
     parse_toll_map,
     serialize_toll_map,
     _extract_lifecycle_state,
+    canonical_state_name,
+    state_name_variants,
     _lifecycle_state_rank
 )
 from app import backup_manager
@@ -608,11 +610,13 @@ def _item_has_field(client: Any, item: Optional[Dict[str, Any]], field: str) -> 
 def _resolve_lifecycle_state(client: Any, lifecycle_state: str) -> tuple[Any, Optional[str]]:
     """Resolve a lifecycle state name to the State link value. Returns (value, error)."""
     state_name = lifecycle_state.strip()
-    if state_name.lower() == "engineering use":
-        state_name = "Engineerig Use"
-    state_id = client.get_state_id(state_name) if hasattr(client, "get_state_id") else []
     states_map = getattr(client, "states_map", {}) or {}
-    matched_key = next((k for k in states_map.keys() if k.lower() == state_name.lower()), None)
+    # Either spelling of Engineering Use: the table may still hold the old "Engineerig Use".
+    variants = {v.lower() for v in state_name_variants(state_name)}
+    matched_key = next((k for k in states_map.keys() if k.lower() in variants), None)
+    if matched_key:
+        state_name = matched_key
+    state_id = client.get_state_id(state_name) if hasattr(client, "get_state_id") else []
     if not state_id and not matched_key:
         return None, f"Invalid lifecycle_state '{lifecycle_state}'. Must be one of the values returned by list_item_lifecycle_states."
     return (state_id if state_id else (matched_key or state_name)), None
@@ -1277,7 +1281,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
         Args:
             query: Keyword for a full-text search across the item text fields (Part Number, Item description, External Part Number, Notes). A query shorter than 3 characters uses a local substring match on Part Number / name / description instead.
             category: Optional category filter matching as a case-insensitive substring of the category name (e.g. 'Electrical COTS', 'Mechanical COTS', 'Assemblies & Kits').
-            lifecycle_state: Optional lifecycle state filter matching as a case-insensitive substring (e.g. 'Production Use', 'Engineerig Use').
+            lifecycle_state: Optional lifecycle state filter matching as a case-insensitive substring (e.g. 'Production Use', 'Engineering Use'; the old stored spelling 'Engineerig Use' also matches).
             limit: Maximum number of items to return (default 50).
         """
         try:
@@ -1308,7 +1312,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
 
                 # Lifecycle state filter
                 state_name = _extract_lifecycle_state(it)
-                if lifecycle_state and lifecycle_state.lower() not in state_name.lower():
+                if lifecycle_state and canonical_state_name(lifecycle_state).lower() not in canonical_state_name(state_name).lower():
                     continue
 
                 # Text filter if short query
@@ -1446,7 +1450,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
             name: Deprecated alias of 'description'.
             category: Not settable: Category is a read-only formula derived from the Part Number prefix (choose the prefix via part_number). Accepted for backwards compatibility; a non-empty value is ignored and reported in 'warnings'.
             description: The item description (written to 'Item description').
-            lifecycle_state: Initial state, one of the values returned by list_item_lifecycle_states (currently: Production Use, Engineerig Use, Unknown, Finish Stock (Use Up), EOL, Do Not Use (Discard)). 'Engineering Use' (the default) is accepted as an alias of the stored spelling 'Engineerig Use'. Unknown values are rejected.
+            lifecycle_state: Initial state, one of the values returned by list_item_lifecycle_states (currently: Production Use, Engineering Use, Unknown, Finish Stock (Use Up), EOL, Do Not Use (Discard)). The old stored spelling 'Engineerig Use' is accepted too. Unknown values are rejected.
             price_per_unit: Price of one purchase lot (USD).
             external_pn: Manufacturer or vendor part number.
             manufacturer: Manufacturer name or ID (link_row).
@@ -3506,7 +3510,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
     @tool()
     def list_item_lifecycle_states() -> str:
         """
-        List the authoritative item lifecycle states from the database. Note that 'Engineerig Use' is the literal stored value (database spelling).
+        List the authoritative item lifecycle states from the database. Until the state row is renamed in Baserow, Engineering Use is listed under its old stored spelling 'Engineerig Use'; tools accept either spelling.
         """
         try:
             states = client.states_map if hasattr(client, "states_map") and client.states_map else {}

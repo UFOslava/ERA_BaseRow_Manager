@@ -54,7 +54,7 @@ beforeAll(async () => {
     <input type="text" id="input-source" />
     <input type="text" id="input-external-pn" />
     <select id="input-state">
-      <option value="Engineerig Use">Engineering Use</option>
+      <option value="Engineering Use">Engineering Use</option>
       <option value="Production Use">Production Use</option>
       <option value="Unknown">Unknown</option>
     </select>
