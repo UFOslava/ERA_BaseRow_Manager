@@ -78,7 +78,7 @@ def main():
     # Case 2: Standalone MCP SSE server
     if args.mcp_sse:
         from app.mcp_server import run_mcp_sse
-        auth_msg = "(Authenticated)" if args.mcp_token else "(Open / No Auth)"
+        auth_msg = "(Shared token set)" if args.mcp_token else "(Agent tokens only; refuses all requests until one exists)"
         print(f"Starting standalone ERA MCP SSE Server on http://{args.mcp_host}:{args.mcp_port}/sse {auth_msg}")
         run_mcp_sse(host=args.mcp_host, port=args.mcp_port, auth_token=args.mcp_token)
         return
@@ -87,7 +87,7 @@ def main():
     if not args.no_mcp:
         try:
             from app.mcp_server import start_mcp_background
-            auth_msg = "(Authenticated)" if args.mcp_token else "(Open / No Auth)"
+            auth_msg = "(Shared token set)" if args.mcp_token else "(Agent tokens only; refuses all requests until one exists)"
             print(f"[ERA ERP] Starting MCP SSE Server on http://{args.mcp_host}:{args.mcp_port}/sse {auth_msg} (Use --NoMCP to disable)")
             start_mcp_background(host=args.mcp_host, port=args.mcp_port, auth_token=args.mcp_token)
         except Exception as e:

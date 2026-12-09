@@ -233,7 +233,7 @@ When exposing the MCP server for external or remote AI access, ERA ERP provides 
    * **Authorization Header:** `Authorization: Bearer <MCP_AUTH_TOKEN>`
    * **API Key Header:** `X-API-Key: <MCP_AUTH_TOKEN>`
    * **Query Parameter:** `https://your-domain.com/sse?token=<MCP_AUTH_TOKEN>` or `?api_key=<MCP_AUTH_TOKEN>`
-   *(Note: If `MCP_AUTH_TOKEN` is left empty or unset, authentication is bypassed for convenient offline local development).*
+   *(Note: The MCP server fails closed. If `MCP_AUTH_TOKEN` is unset and no per-agent token exists, every HTTP request is refused with 401. For local development without a token, use the stdio transport: `python backend/run.py --mcp`.)*
 
 2. **OAuth 2.1 with DCR & PKCE (Remote Clients / Gemini Spark):**
    Handled by the dedicated `era-oauth` authorization server container (`backend/app/oauth_server.py` on port 10000). The OAuth path is **required for clients that cannot attach custom headers to the event-stream handshake** (such as **Google Gemini Spark**) and for clients mandating standards-compliant discovery and token exchange. It implements RFC 8414 metadata discovery, RFC 9728 protected-resource metadata, Authorization Code flow with PKCE (S256), RFC 7591 Dynamic Client Registration gated on an approved `redirect_uri` allowlist (fail-closed), and Client ID Metadata Documents (CIMD) with an SSRF guard.
