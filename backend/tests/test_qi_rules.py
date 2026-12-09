@@ -232,3 +232,47 @@ def test_aml_proposals_use_to_review():
     assert by_item[4] == ["To review", "To review"]
     relaxed = _propose_approved_manufacturers(bom, [], [], one_approved=False)
     assert [p["status"] for p in relaxed if p["item_id"] == 4] == ["Approved", "Approved"]
+
+
+# ---------------------------------------------------------------- revision assessment (Annex A.1)
+from app.qi_rules import assessment_questions, assessment_violation, evaluate_assessment
+
+_NO = {k: "no" for k in ("mpn", "q1", "q2", "q3", "q4", "q5", "q6", "q7")}
+
+
+def test_assessment_questions_depend_on_category_and_state():
+    ids = lambda qs: [q["id"] for q in qs]
+    assert ids(assessment_questions("40", "Development")) == ["mpn", "q1", "q2", "q3", "q4", "q5", "q6", "q7", "coexist"]
+    assert ids(assessment_questions("30", "Released")) == ["q1", "q2", "q3", "q4", "q5", "q6", "q7"]
+    assert assessment_questions("60", "Development") == []
+    q6 = next(q for q in assessment_questions("30", "Released", patient_contacting=True) if q["id"] == "q6")
+    assert q6["prefill"] == "yes"
+
+
+def test_assessment_results():
+    green = evaluate_assessment("30", "Released", dict(_NO), "released_only")
+    assert (green["result"], green["binding"], green["default_disposition"]) == ("green", True, "Use up")
+
+    amber = evaluate_assessment("30", "Released", {**_NO, "q7": "yes"}, "released_only")
+    assert amber["result"] == "amber" and amber["allowed_dispositions"] == ["Rework", "Scrap", "Return to supplier"]
+    assert assessment_violation(amber, "Use up") and not assessment_violation(amber, "Scrap")
+
+    red = evaluate_assessment("30", "Released", {**_NO, "q2": "not_sure"}, "released_only")
+    assert red["result"] == "red" and red["binding"] and assessment_violation(red, "Use up")
+
+    mpn = evaluate_assessment("40", "Released", {**_NO, "mpn": "yes"}, "released_only")
+    assert mpn["result"] == "red" and "D-07" in mpn["reason"]
+
+    assert evaluate_assessment("60", "Development", {}, "released_only")["result"] == "software"
+    assert evaluate_assessment("30", "Released", {"q1": "no"}, "released_only")["missing"] == ["q2", "q3", "q4", "q5", "q6", "q7"]
+
+
+def test_red_on_development_items_is_advisory_unless_both_stay_in_use():
+    answers = {**_NO, "q3": "yes"}
+    assert evaluate_assessment("30", "Development", answers, "released_only")["missing"] == ["coexist"]
+    advisory = evaluate_assessment("30", "Development", {**answers, "coexist": "no"}, "released_only")
+    assert advisory["result"] == "red" and not advisory["binding"] and assessment_violation(advisory, "Use up") is None
+    binding = evaluate_assessment("30", "Development", {**answers, "coexist": "yes"}, "released_only")
+    assert binding["binding"]
+    always = evaluate_assessment("30", "Development", answers, "always")
+    assert always["binding"] and not always["missing"]

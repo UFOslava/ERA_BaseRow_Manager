@@ -7,6 +7,7 @@ from flask_cors import CORS
 from app.baserow_client import BaserowClient, row_cache_scope
 from app import mcp_write_guard
 from app import auth
+from app import revision_assessment
 from app.mcp_write_guard import GuardedClient
 from app.baserow_init import (
     get_auth_status_summary,
@@ -557,17 +558,53 @@ def create_app(db_path=None):
             logger.exception("Error duplicating item")
             return jsonify({"error": str(e)}), 500
 
+    @app.route('/api/bom/items/<int:item_id>/revision-assessment', methods=['GET'])
+    def get_revision_questionnaire(item_id):
+        """The QI-001 revision assessment questions for this item (same payload as the MCP tool)."""
+        try:
+            item = client.get_item(item_id)
+            if not item or item.get("error"):
+                return jsonify({"error": f"Item {item_id} not found."}), 404
+            return jsonify(revision_assessment.questionnaire(client, item))
+        except Exception as e:
+            logger.exception("Error building revision assessment")
+            return jsonify({"error": str(e)}), 500
+
     @app.route('/api/bom/items/<int:item_id>/revision', methods=['POST'])
     def add_item_revision(item_id):
-        # QI-001: the old revision becomes Superseded, so the caller must say what happens to its
-        # stock (old_disposition) and why the revision exists (change_reference, after Rev.A).
+        # QI-001: every revision passes the revision assessment. The old revision becomes
+        # Superseded, so the body also carries old_disposition and change_reference.
         body = request.get_json(silent=True) or {}
         try:
+            item = client.get_item(item_id)
+            if not item or item.get("error"):
+                return jsonify({"error": f"Item {item_id} not found."}), 404
+            assessment = body.get("assessment")
+            if assessment is None:
+                payload = revision_assessment.questionnaire(client, item)
+                payload["error"] = "A revision needs the QI-001 revision assessment. Nothing was written."
+                return jsonify(payload), 400
+            user = mcp_write_guard.current_user()
+            record, err, evaluation = revision_assessment.build_record(
+                client, item, assessment, body.get("old_disposition"), body.get("change_reference"),
+                via="ui", user=user,
+            )
+            if err:
+                return jsonify({"error": err, "evaluation": evaluation}), 400
             new_item = client.add_revision(
                 item_id,
-                old_disposition=body.get("old_disposition"),
-                change_reference=body.get("change_reference"),
+                old_disposition=record["old_revision_disposition"],
+                change_reference=record["change_reference"],
             )
+            # Same as create_item_revision: other assemblies' WI steps follow the new revision.
+            from app.mcp_server import _plan_wi_repoint
+            repointed = 0
+            for plan in _plan_wi_repoint(client, item_id, new_item["id"]):
+                client.update_instruction(plan["step_id"], plan.pop("_patch"))
+                repointed += 1
+            revision_assessment.store_record(client, new_item["id"], record)
+            new_item["work_instruction_steps_repointed"] = repointed
+            new_item["assessment"] = {k: record[k] for k in ("result", "binding", "reason", "override")}
             return jsonify(new_item)
         except ValueError as e:
             return jsonify({"error": str(e)}), 400

@@ -5,6 +5,14 @@ from unittest.mock import MagicMock, patch
 from app.baserow_client import BaserowClient
 from app.mcp_server import create_mcp_server, run_mcp_stdio, run_mcp_sse, start_mcp_background, _find_item_by_pn_or_id
 
+# A fully interchangeable (green) QI-001 revision assessment, confirmed by the user.
+GREEN_ASSESSMENT = {
+    "change_description": "test change",
+    "answers": {k: "no" for k in ("mpn", "q1", "q2", "q3", "q4", "q5", "q6", "q7", "coexist")},
+    "confirmed_by_user": True,
+}
+
+
 
 @pytest.fixture
 def mock_client():
@@ -2722,7 +2730,7 @@ def test_create_item_revision_success(mock_client):
         }
 
         server = create_mcp_server(mock_client)
-        res = await server.call_tool("create_item_revision", {
+        res = await server.call_tool("create_item_revision", {"assessment": GREEN_ASSESSMENT,
             "part_number_or_id": "ASY-TOP-001 Rev.A",
             "old_disposition": "Scrap",
             "change_reference": "ECO-42 2026-11-19"
@@ -2780,7 +2788,7 @@ def test_create_item_revision_increments_y_to_aa(mock_client):
         }
 
         server = create_mcp_server(mock_client)
-        res = await server.call_tool("create_item_revision", {
+        res = await server.call_tool("create_item_revision", {"assessment": GREEN_ASSESSMENT,
             "part_number_or_id": "40-00127 Rev.Y",
             "old_disposition": "Use up",
             "change_reference": "ECO-7 2026-11-19"
@@ -2818,7 +2826,7 @@ def test_create_item_revision_dispositions_allowed(mock_client):
         server = create_mcp_server(mock_client)
 
         for disposition in ("Use up", "Return to supplier"):
-            res = await server.call_tool("create_item_revision", {
+            res = await server.call_tool("create_item_revision", {"assessment": GREEN_ASSESSMENT,
                 "part_number_or_id": "1",
                 "old_disposition": disposition,
                 "change_reference": "ECO-1 2026-11-19",
@@ -2842,7 +2850,7 @@ def test_create_item_revision_invalid_disposition(mock_client):
     """Cover rejection of a missing/invalid old_disposition, listing the five options."""
     async def _test():
         server = create_mcp_server(mock_client)
-        res = await server.call_tool("create_item_revision", {
+        res = await server.call_tool("create_item_revision", {"assessment": GREEN_ASSESSMENT,
             "part_number_or_id": "ASY-TOP-001",
             "old_disposition": "Production Use"
         })
@@ -2862,7 +2870,7 @@ def test_create_item_revision_unknown_item(mock_client):
     async def _test():
         mock_client.get_item.return_value = None
         server = create_mcp_server(mock_client)
-        res = await server.call_tool("create_item_revision", {
+        res = await server.call_tool("create_item_revision", {"assessment": GREEN_ASSESSMENT,
             "part_number_or_id": "UNKNOWN-PN-999",
             "old_disposition": "Scrap"
         })
@@ -2891,7 +2899,7 @@ def test_create_item_revision_bare_pn_ambiguity(mock_client):
         }
 
         server = create_mcp_server(mock_client)
-        res = await server.call_tool("create_item_revision", {
+        res = await server.call_tool("create_item_revision", {"assessment": GREEN_ASSESSMENT,
             "part_number_or_id": "A-001",
             "old_disposition": "Hold",
             "change_reference": "ECO-9 2026-11-19"

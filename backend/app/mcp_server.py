@@ -41,6 +41,7 @@ from app.baserow_client import (
 )
 from app import backup_manager
 from app import mcp_write_guard
+from app import revision_assessment
 from app.mcp_write_guard import GuardedClient, write_tool
 from app.qi_rules import (
     AML_APPROVED,
@@ -1784,11 +1785,21 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
         repoint_work_instructions: bool = True,
         copy_fields: Optional[List[str]] = None,
         overrides: Optional[Dict[str, Any]] = None,
+        assessment: Optional[Dict[str, Any]] = None,
         dry_run: bool = False,
         old_state: Optional[str] = None
     ) -> str:
         """
         Create a new revision of an item, replacing the old revision.
+
+        QI-001 revision assessment (required): call first WITHOUT `assessment`. Nothing is written;
+        the response (assessment_required: true) holds the questions, pre-filled answers, where-used,
+        allowed dispositions and what a valid assessment needs. Show it to the user, ask every
+        question, show the computed result, and only then call again with
+        assessment = {"change_description": ..., "answers": {"q1": "no", ...}, "override": null,
+        "confirmed_by_user": true}. Never set confirmed_by_user without the user's actual confirmation.
+        A red (new PN) or amber result that is binding needs an override justification to proceed.
+        The record is stored on the new revision ('Revision Assessment') with via "mcp:<agent>".
 
         Owner semantics:
         - When a new revision arrives, it replaces the old one. The old revision is retired
@@ -1833,6 +1844,24 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
             JSON with action, old/new item details, repointed edge count, copied child edge count,
             work_instruction_steps_repointed (every WI step touched), applied fields and message.
         """
+        if assessment is None:
+            try:
+                item = _find_item_by_pn_or_id(client, part_number_or_id)
+                if not item:
+                    return json.dumps({"ok": False, "error": f"Item '{part_number_or_id}' not found."})
+                payload = revision_assessment.questionnaire(client, item)
+                payload.update({
+                    "ok": False,
+                    "message": (
+                        "Nothing was written. A revision needs the QI-001 assessment: ask the user these "
+                        "questions, show the result, then call again with `assessment`."
+                    ),
+                })
+                return json.dumps(payload, indent=2, default=str)
+            except Exception as e:
+                logger.exception("MCP tool 'create_item_revision' questionnaire failed")
+                return json.dumps({"ok": False, "error": f"Failed to build the revision assessment: {str(e)}"})
+
         canonical_old_disposition = canonical_disposition(old_disposition)
         if not str(old_disposition or "").strip() or canonical_old_disposition is None:
             return json.dumps({
@@ -1893,6 +1922,13 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                     )
                 })
 
+            record, err, _evaluation = revision_assessment.build_record(
+                client, item, assessment, canonical_old_disposition, change_reference,
+                via=f"mcp:{mcp_write_guard.current_user()}", user=mcp_write_guard.current_user(),
+            )
+            if err:
+                return json.dumps({"ok": False, "error": err, "evaluation": _evaluation})
+
             new_item = client.add_revision(
                 old_id,
                 old_disposition=canonical_old_disposition,
@@ -1925,8 +1961,8 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                     elif key not in copy_fields and field in item:
                         new_payload[field] = cleared
             new_payload.update(override_payload)
-            if new_payload:
-                client.update_item(new_id, new_payload)
+            new_payload[revision_assessment.ASSESSMENT_FIELD] = json.dumps(record, ensure_ascii=False, indent=1)
+            client.update_item(new_id, new_payload)
 
             wi_steps: List[Dict[str, Any]] = []
             if repoint_work_instructions:
@@ -1958,6 +1994,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                 "children_copied": children_copied,
                 "work_instruction_steps_repointed": wi_steps,
                 "new_revision_fields_set": sorted(new_payload.keys()),
+                "assessment": {k: record[k] for k in ("result", "binding", "reason", "override")},
                 "message": (
                     f"Created revision {new_rev} ({new_full_pn}) replacing {old_full_pn}. "
                     f"Repointed {edges_repointed} parent edge(s), copied {children_copied} child edge(s), "
@@ -1976,6 +2013,30 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                 "ok": False,
                 "error": f"Failed to revise item '{part_number_or_id}': {str(e)}"
             })
+
+    @tool()
+    def get_revision_assessment(part_number_or_id: str) -> str:
+        """
+        Read the QI-001 revision assessment record stored on an item revision: the answers, the
+        computed result (green / amber / red / software), disposition of the old revision,
+        affected parents, any override and who confirmed it.
+
+        Args:
+            part_number_or_id: Part Number, Full PN (e.g. '40-00127 Rev.B') or row ID of the NEW revision.
+        """
+        try:
+            item = _find_item_by_pn_or_id(client, part_number_or_id)
+            if not item:
+                return json.dumps({"error": f"Item '{part_number_or_id}' not found."})
+            record = revision_assessment.read_record(item)
+            return json.dumps({
+                "item": {"id": item.get("id"), "full_pn": item.get("Full PN"), "revision": item.get("Revision")},
+                "assessment": record,
+                "message": None if record else "No assessment is stored on this revision.",
+            }, indent=2, default=str)
+        except Exception as e:
+            logger.exception("MCP tool 'get_revision_assessment' failed")
+            return json.dumps({"error": f"Failed to read the revision assessment: {str(e)}"})
 
     # =========================================================================
     # TOOLS - BOM HIERARCHY & WHERE-USED
