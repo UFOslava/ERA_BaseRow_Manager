@@ -462,6 +462,8 @@ def _ensure_fields(api_url, headers, bom_id, apply):
         {"name": "Released date", "type": "date"},
         {"name": "Software version", "type": "text"},
         {"name": "Serialized", "type": "boolean"},
+        {"name": "Patient contacting", "type": "boolean"},
+        {"name": "Revision Assessment", "type": "long_text"},
         {"name": "Critical component", "type": "boolean"},
         {"name": "Critical component list item no.", "type": "text"},
     ]

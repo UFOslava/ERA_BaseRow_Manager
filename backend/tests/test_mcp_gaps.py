@@ -872,11 +872,12 @@ def test_approved_manufacturer_crud_and_item_flags(env):
 
     flags = call(
         "update_item", part_number_or_id=str(FAN_B), serialized=True,
-        critical_component=True,
+        patient_contacting=True, critical_component=True,
         critical_component_list_item_no="CC-7",
     )
     assert "error" not in flags, flags
     updated_row = row(fake, TABLE_BOM, FAN_B)
     assert updated_row["Serialized"] is True
+    assert updated_row["Patient contacting"] is True
     assert updated_row["Critical component"] is True
     assert updated_row["Critical component list item no."] == "CC-7"

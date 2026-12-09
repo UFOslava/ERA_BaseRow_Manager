@@ -739,6 +739,7 @@ def _build_item_payload(client: Any, item: Optional[Dict[str, Any]], **fields: A
     # QI-001 traceability flags.
     for arg, field in (
         ("serialized", "Serialized"),
+        ("patient_contacting", "Patient contacting"),
         ("critical_component", "Critical component"),
     ):
         if fields.get(arg) is not None:
@@ -854,7 +855,7 @@ _ITEM_OVERRIDE_KEYS = (
     "blackbox", "notes", "source_url", "sourced_by", "lot_size", "purchase_uom",
     "consumption_uom", "purchase_kit", "nre_cost", "disposition",
     "change_reference", "released_by", "released_date", "software_version",
-    "serialized", "critical_component", "critical_component_list_item_no",
+    "serialized", "patient_contacting", "critical_component", "critical_component_list_item_no",
 )
 
 _WI_LINK_FIELDS = ("Child Item", "Action Receiving Item", "Tool")
@@ -1574,6 +1575,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
         released_date: Optional[str] = None,
         software_version: Optional[str] = None,
         serialized: Optional[bool] = None,
+        patient_contacting: Optional[bool] = None,
         critical_component: Optional[bool] = None,
         critical_component_list_item_no: Optional[str] = None,
         dry_run: bool = False
@@ -1607,6 +1609,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
             released_date: Release date (YYYY-MM-DD); see released_by.
             software_version: Software version YYYY.MM.DD; category 60 (Software) items only.
             serialized: Whether each unit carries its own serial number.
+            patient_contacting: Whether the item touches the patient (pre-fills the revision assessment's Q6).
             critical_component: Whether the part is on the critical-component list.
             critical_component_list_item_no: The critical-component list item number.
             dry_run: When true nothing is written; the response lists the writes with a before/after diff.
@@ -1635,6 +1638,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                 released_by=released_by, released_date=released_date,
                 software_version=software_version, part_number=part_number,
                 serialized=serialized,
+                patient_contacting=patient_contacting,
                 critical_component=critical_component,
                 critical_component_list_item_no=critical_component_list_item_no,
             )
@@ -1683,6 +1687,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
         released_date: Optional[str] = None,
         software_version: Optional[str] = None,
         serialized: Optional[bool] = None,
+        patient_contacting: Optional[bool] = None,
         critical_component: Optional[bool] = None,
         critical_component_list_item_no: Optional[str] = None,
         dry_run: bool = False
@@ -1719,6 +1724,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
             released_date: Release date (YYYY-MM-DD); see released_by.
             software_version: Software version YYYY.MM.DD; category 60 (Software) items only.
             serialized: Whether each unit carries its own serial number.
+            patient_contacting: Whether the item touches the patient (pre-fills the revision assessment's Q6).
             critical_component: Whether the part is on the critical-component list.
             critical_component_list_item_no: The critical-component list item number.
             dry_run: When true nothing is written; the response lists the writes with a before/after diff.
@@ -1741,6 +1747,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                 released_by=released_by, released_date=released_date,
                 software_version=software_version,
                 serialized=serialized,
+                patient_contacting=patient_contacting,
                 critical_component=critical_component,
                 critical_component_list_item_no=critical_component_list_item_no,
                 part_number=item.get("Part Number"),

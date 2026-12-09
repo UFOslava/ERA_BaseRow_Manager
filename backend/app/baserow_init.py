@@ -41,8 +41,11 @@ ERA_SCHEMA_DEFINITIONS = {
             {"name": "Released by", "type": "text", "aliases": ["Released By"]},
             {"name": "Released date", "type": "date", "aliases": ["Released Date", "Release date"]},
             {"name": "Software version", "type": "text", "aliases": ["Software Version", "SW version"]},
+            # QI-001 revision assessment record (JSON, written by the revision dialog / create_item_revision)
+            {"name": "Revision Assessment", "type": "long_text", "aliases": ["Revision assessment", "revision_assessment"]},
             # QI-001 traceability flags
             {"name": "Serialized", "type": "boolean"},
+            {"name": "Patient contacting", "type": "boolean", "aliases": ["Patient Contacting", "Patient-contacting"]},
             {"name": "Critical component", "type": "boolean", "aliases": ["Critical Component"]},
             {"name": "Critical component list item no.", "type": "text",
              "aliases": ["Critical component list item no", "Critical component list item", "CCLI"]},
