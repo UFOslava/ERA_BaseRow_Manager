@@ -728,7 +728,7 @@ def _propose_approved_manufacturers(bom_rows, manufacturers, existing, one_appro
             proposals.append({
                 **base, "manufacturer_id": mfg_id, "manufacturer": mfg_name or str(mfg_id),
                 "supplier_ids": suppliers_by_mfg.get(mfg_id, []),
-                "status": status, "needs_review": status == AML_TO_REVIEW, "reason": reason,
+                "status": status, "needs_review": status != AML_APPROVED, "reason": reason,
             })
     return proposals
 
