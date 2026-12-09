@@ -1,4 +1,5 @@
 import { escapeHtml } from './escape.js';
+import { canonicalStateName, lookupByState } from './states.js';
 import { fetchGraphNexus, fetchGraphChildren, getHealth, checkGlobalAuthStatus, createAssembly, fetchRules, deleteAssembly, fetchItemParents, updateItem, searchItems, fetchInstructionSets } from './api.js';
 
 const canvas = document.getElementById('map-canvas');
@@ -20,7 +21,7 @@ let disabledStates = new Set();
 
 const STATE_COLORS = {
   "Production Use": "#00FF00",
-  "Engineerig Use": "hsl(210, 75%, 50%)",
+  "Engineering Use": "hsl(210, 75%, 50%)",
   "Unknown": "hsl(0, 0%, 60%)",
   "Finish Stock (Use Up)": "hsl(38, 95%, 50%)",
   "EOL": "hsl(25, 75%, 45%)",
@@ -395,7 +396,7 @@ function renderDrawerStates() {
   
   states.forEach(stateName => {
     const isEnabled = !disabledStates.has(stateName);
-    const color = STATE_COLORS[stateName] || '#8e9095';
+    const color = lookupByState(STATE_COLORS, stateName) || '#8e9095';
     
     const itemEl = document.createElement('div');
     itemEl.className = 'category-filter-item';
@@ -426,7 +427,7 @@ function renderDrawerStates() {
     colorDot.style.borderRadius = '50%';
     colorDot.style.display = 'inline-block';
     
-    const nameText = document.createTextNode(stateName === 'Engineerig Use' ? 'Engineering Use' : stateName);
+    const nameText = document.createTextNode(canonicalStateName(stateName));
     
     label.appendChild(colorDot);
     label.appendChild(nameText);
@@ -1892,7 +1893,7 @@ function showTooltip(x, y, content) {
     ttPn.style.color = content.color || 'var(--color-gold-bright)';
     ttDesc.textContent = content.desc || content.description || 'No description';
     ttState.textContent = content.state || '';
-    ttState.style.color = STATE_COLORS[content.state] || 'var(--text-secondary)';
+    ttState.style.color = lookupByState(STATE_COLORS, content.state) || 'var(--text-secondary)';
   }
   tooltip.style.display = 'flex';
   moveTooltip(x, y);

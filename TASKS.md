@@ -2,4 +2,4 @@
 
 ## Open
 
-- [ ] Fix the `Engineerig Use` → `Engineering Use` typo in the Baserow item-state values (State field). Pre-existing and spread across many BOM rows (e.g. items 480, 586, and others). Left unfixed in-place on 2026-09-10 per user request; tracked here instead.
+- [ ] Rename the `Engineerig Use` row in the Baserow item-states table (48537) to `Engineering Use`. The code accepts both spellings since 2026-12-09, so this is now a single-row rename: every item links to the state row, so all items follow. Needs the owner's go-ahead (production data).

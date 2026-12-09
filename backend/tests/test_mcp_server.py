@@ -304,7 +304,9 @@ def test_search_items_tool(mock_client):
         # 3. Filter by lifecycle state
         res_state = await server.call_tool("search_items", {"lifecycle_state": "Engineering Use"})
         data_state = json.loads(res_state.content[0].text)
-        assert all(i["lifecycle_state"] == "Engineering Use" for i in data_state["items"])
+        # Rows still stored under the old spelling "Engineerig Use" match too.
+        assert data_state["items"]
+        assert all(i["lifecycle_state"] in ("Engineering Use", "Engineerig Use") for i in data_state["items"])
 
     asyncio.run(_test())
 

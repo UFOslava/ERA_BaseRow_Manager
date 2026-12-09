@@ -94,7 +94,7 @@ describe('Problem Definitions Tab Settings & Rule Builder', () => {
     // Check State options
     const options = Array.from(valueSelect.options).map(o => o.value);
     expect(options).toContain('Production Use');
-    expect(options).toContain('Engineerig Use');
+    expect(options).toContain('Engineering Use');
     expect(options).toContain('Unknown');
     expect(options).toContain('Finish Stock (Use Up)');
     expect(options).toContain('EOL');

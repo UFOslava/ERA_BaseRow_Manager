@@ -156,6 +156,31 @@ def normalize_uploaded_file(filename, content, content_type):
         logger.warning(f"Could not convert uploaded image {filename} to PNG, uploading original: {e}")
         return filename, content, content_type
 
+# The Engineering lifecycle state was stored in Baserow as "Engineerig Use" (a typo).
+# Code uses the correct spelling and accepts the old one wherever a state name is read or
+# looked up, so it works before and after the state row is renamed in Baserow.
+ENGINEERING_USE = "Engineering Use"
+LEGACY_ENGINEERING_USE = "Engineerig Use"
+
+
+def state_name_variants(name) -> list:
+    """The spellings a state name may be stored under: the name itself, plus the other
+    spelling of Engineering Use."""
+    s = "" if name is None else str(name).strip()
+    low = s.lower()
+    if low == ENGINEERING_USE.lower():
+        return [s, LEGACY_ENGINEERING_USE]
+    if low == LEGACY_ENGINEERING_USE.lower():
+        return [s, ENGINEERING_USE]
+    return [s]
+
+
+def canonical_state_name(name) -> str:
+    """The state name with the old Engineering Use spelling corrected."""
+    s = "" if name is None else str(name).strip()
+    return ENGINEERING_USE if s.lower() == LEGACY_ENGINEERING_USE.lower() else s
+
+
 def _extract_lifecycle_state(item: dict) -> str:
     state_val = item.get("State")
     if isinstance(state_val, list) and len(state_val) > 0:
@@ -172,7 +197,7 @@ def _lifecycle_state_rank(state_str: str) -> int:
     """
     Return priority rank for lifecycle states (lower is more current/preferred):
     0: Production Use
-    1: Engineering Use (including DB literal 'Engineerig Use')
+    1: Engineering Use (also the old stored spelling 'Engineerig Use')
     2: Finish Stock / Finish Store (Use Up)
     3: EOL
     4: Discard / Do Not Use
@@ -266,8 +291,8 @@ def evaluate_condition(row, condition, is_in_assembly=False, has_children=False,
         else:
             actual_value = raw_val if raw_val is not None else ""
             
-    actual_value_str = str(actual_value).strip().lower() if actual_value is not None else ""
-    expected_value_str = str(expected_value).strip().lower() if expected_value is not None else ""
+    actual_value_str = canonical_state_name(actual_value).lower() if actual_value is not None else ""
+    expected_value_str = canonical_state_name(expected_value).lower() if expected_value is not None else ""
     
     if operator in ("is_empty", "empty"):
         return actual_value is None or actual_value_str == ""
@@ -947,7 +972,7 @@ class BaserowClient:
     def _get_default_states(self):
         return {
             "Production Use": {"id": None, "name": "Production Use", "color": "#00FF00"},
-            "Engineerig Use": {"id": None, "name": "Engineerig Use", "color": "hsl(210, 75%, 50%)"},
+            "Engineering Use": {"id": None, "name": "Engineering Use", "color": "hsl(210, 75%, 50%)"},
             "Unknown": {"id": None, "name": "Unknown", "color": "hsl(0, 0%, 60%)"},
             "Finish Stock (Use Up)": {"id": None, "name": "Finish Stock (Use Up)", "color": "hsl(38, 95%, 50%)"},
             "EOL": {"id": None, "name": "EOL", "color": "hsl(25, 75%, 45%)"},
@@ -976,20 +1001,23 @@ class BaserowClient:
             logger.error(f"Error loading states from Baserow: {e}", exc_info=True)
         return self.states_map
 
-    def get_state_id(self, state_name):
+    def resolve_state_name(self, state_name):
+        """The key in states_map for a state name (case-insensitive, either spelling of
+        Engineering Use), or None if the state is unknown."""
         if not state_name:
-            return []
-        normalized = str(state_name).strip()
-        if normalized.lower() == "engineering use":
-            normalized = "Engineerig Use"
+            return None
+        for variant in state_name_variants(state_name):
+            if variant in self.states_map:
+                return variant
+        wanted = {v.lower() for v in state_name_variants(state_name)}
+        for k in self.states_map:
+            if k.lower() in wanted:
+                return k
+        return None
 
-        state_info = self.states_map.get(normalized)
-        if not state_info:
-            for k, v in self.states_map.items():
-                if k.lower() == normalized.lower():
-                    state_info = v
-                    break
-
+    def get_state_id(self, state_name):
+        key = self.resolve_state_name(state_name)
+        state_info = self.states_map.get(key) if key else None
         if state_info and state_info.get("id"):
             return [state_info["id"]]
         return []
@@ -2692,11 +2720,11 @@ class BaserowClient:
             "Item description": description if description else f"New Item ({new_pn})",
             "Revision": "A",
         }
-        state_id = self.get_state_id("Engineerig Use")
+        state_id = self.get_state_id(ENGINEERING_USE)
         if state_id:
             payload["State"] = state_id
         else:
-            payload["State"] = "Engineerig Use"
+            payload["State"] = self.resolve_state_name(ENGINEERING_USE) or ENGINEERING_USE
         cat_rule = self.rules.get(str(prefix))
         if isinstance(cat_rule, dict) and "id" in cat_rule:
             payload["PN Category"] = [cat_rule["id"]]
@@ -2985,12 +3013,12 @@ class BaserowClient:
 
         # Extract original State
         state_data = src_item.get("State")
-        old_state = "Engineerig Use"
+        old_state = ENGINEERING_USE
         if state_data:
             if isinstance(state_data, list) and len(state_data) > 0:
-                old_state = state_data[0].get("value", "Engineerig Use") if isinstance(state_data[0], dict) else str(state_data[0])
+                old_state = state_data[0].get("value", ENGINEERING_USE) if isinstance(state_data[0], dict) else str(state_data[0])
             elif isinstance(state_data, dict):
-                old_state = state_data.get("value", "Engineerig Use")
+                old_state = state_data.get("value", ENGINEERING_USE)
             else:
                 old_state = str(state_data)
 
@@ -3124,12 +3152,12 @@ class BaserowClient:
 
         # Extract original State
         state_data = src_item.get("State")
-        src_state = "Engineerig Use"
+        src_state = ENGINEERING_USE
         if state_data:
             if isinstance(state_data, list) and len(state_data) > 0:
-                src_state = state_data[0].get("value", "Engineerig Use") if isinstance(state_data[0], dict) else str(state_data[0])
+                src_state = state_data[0].get("value", ENGINEERING_USE) if isinstance(state_data[0], dict) else str(state_data[0])
             elif isinstance(state_data, dict):
-                src_state = state_data.get("value", "Engineerig Use")
+                src_state = state_data.get("value", ENGINEERING_USE)
             else:
                 src_state = str(state_data)
 
