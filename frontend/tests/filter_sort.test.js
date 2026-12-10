@@ -741,6 +741,90 @@ describe('Flat BOM View & View Switching Logic', () => {
     expect(thirdPn).toBe('30-00002');
   });
 
+  describe('flat BOM search blind spots', () => {
+    afterEach(async () => {
+      const { setSearchQuery } = await import('../src/explorer/state.js');
+      setSearchQuery('');
+    });
+
+    it('finds an older revision when only that revision matches', async () => {
+      const { setSearchQuery } = await import('../src/explorer/state.js');
+      setViewMode('flat', false);
+      allItems.push(
+        { id: 1, "Part Number": "20-00001", "Revision": "A", "Item description": "M3 Nut", "External PN": "OLD-MPN-77", State: "Production Use" },
+        { id: 2, "Part Number": "20-00001", "Revision": "B", "Item description": "M3 Nut Rev B", "External PN": "NEW-MPN-88", State: "Production Use" }
+      );
+      setSearchQuery('old-mpn-77');
+      renderFlatBomTable();
+      const rows = document.getElementById('tree-container').querySelectorAll('.tree-row');
+      expect(rows.length).toBe(1);
+      expect(rows[0].querySelector('.node-text').textContent).toBe('M3 Nut');
+    });
+
+    it('finds items by manufacturer and says which field matched', async () => {
+      const { setSearchQuery } = await import('../src/explorer/state.js');
+      setViewMode('flat', false);
+      allItems.push(
+        { id: 5, "Part Number": "40-00057", "Revision": "A", "Item description": "CRGCQ1206F39R", Manufacturer: [{ id: 19, value: "TE Connectivity" }], State: "Production Use" },
+        { id: 6, "Part Number": "40-00058", "Revision": "A", "Item description": "Other", Manufacturer: [{ id: 20, value: "Molex" }], State: "Production Use" }
+      );
+      setSearchQuery('te connectivity');
+      renderFlatBomTable();
+      const rows = document.getElementById('tree-container').querySelectorAll('.tree-row');
+      expect(rows.length).toBe(1);
+      const hit = rows[0].querySelector('.search-hit-field');
+      expect(hit).not.toBeNull();
+      expect(hit.textContent).toContain('Manufacturer: TE Connectivity');
+      expect(hit.querySelectorAll('mark').length).toBe(2);
+    });
+
+    it('highlights the query in description and part number', async () => {
+      const { setSearchQuery } = await import('../src/explorer/state.js');
+      setViewMode('flat', false);
+      allItems.push({ id: 7, "Part Number": "40-00057", "Revision": "A", "Item description": "Resistor 39R", State: "Production Use" });
+      setSearchQuery('resistor 4000057');
+      renderFlatBomTable();
+      const row = document.getElementById('tree-container').querySelector('.tree-row');
+      expect(row.querySelector('.node-text').innerHTML).toBe('<mark>Resistor</mark> 39R');
+      expect(row.querySelector('.pn-number').innerHTML).toBe('<mark>40-00057</mark>');
+    });
+
+    it('tells the user when filters hide matches and can show them', async () => {
+      const { setSearchQuery } = await import('../src/explorer/state.js');
+      setViewMode('flat', false);
+      allItems.push(
+        { id: 8, "Part Number": "40-00100", "Revision": "A", "Item description": "Bracket prod", State: "Production Use" },
+        { id: 9, "Part Number": "40-00101", "Revision": "A", "Item description": "Bracket eng", State: "Engineering Use" },
+        { id: 10, "Part Number": "40-00102", "Revision": "A", "Item description": "Bracket nostate" }
+      );
+      disabledStates.add('Engineering Use');
+      disabledStates.add('Unknown');
+      setSearchQuery('bracket');
+      renderFlatBomTable();
+      const container = document.getElementById('tree-container');
+      expect(container.querySelectorAll('.tree-row').length).toBe(1);
+      const notice = container.querySelector('.search-hidden-notice');
+      expect(notice).not.toBeNull();
+      expect(notice.textContent).toContain('2 more matching parts are hidden');
+      notice.querySelector('button').click();
+      expect(disabledStates.size).toBe(0);
+      expect(container.querySelectorAll('.tree-row').length).toBe(3);
+      expect(container.querySelector('.search-hidden-notice')).toBeNull();
+    });
+
+    it('shows the notice even when every match is hidden', async () => {
+      const { setSearchQuery } = await import('../src/explorer/state.js');
+      setViewMode('flat', false);
+      allItems.push({ id: 11, "Part Number": "40-00103", "Revision": "A", "Item description": "Hidden gem", State: "EOL" });
+      disabledStates.add('EOL');
+      setSearchQuery('gem');
+      renderFlatBomTable();
+      const container = document.getElementById('tree-container');
+      expect(container.querySelector('.search-hidden-notice').textContent).toContain('1 more matching part is hidden');
+      expect(container.textContent).toContain('No matching parts found.');
+    });
+  });
+
   it('displays the integer count of containing assemblies in Quantity column', () => {
     setViewMode('flat', false);
     const mockTree = [

@@ -30,7 +30,7 @@ def test_baserow_client_get_bom_tree(mock_get):
     mock_bom_resp.json.return_value = {
         "results": [
             {"id": 1, "Part Number": "30-00000", "Item description": "Nova Complete Handle Assembly", "Search helper": "30 0", "State": {"value": "Production Use"}},
-            {"id": 2, "Part Number": "30-00001", "Item description": "Nova Handle Bottom Plastic Enclosure", "Search helper": "30 1", "State": {"value": "Engineering Use"}},
+            {"id": 2, "Part Number": "30-00001", "Item description": "Nova Handle Bottom Plastic Enclosure", "Search helper": "30 1", "State": {"value": "Engineering Use"}, "Manufacturer": [{"id": 7, "value": "Molex"}, {"id": 8, "value": "TE"}]},
             {"id": 3, "Part Number": "40-00049", "Item description": "100pF Capacitor", "Search helper": "40 49", "State": {"value": "Engineering Use"}, "Source URL": "https://digikey.com"}
         ],
         "next": None
@@ -76,6 +76,7 @@ def test_baserow_client_get_bom_tree(mock_get):
     assert child["id"] == 2
     assert child["problems_count"] == 0
     assert child["state"] == "Engineering Use"
+    assert child["manufacturer"] == "Molex TE"
     
     root2 = tree[1]
     assert root2["id"] == 3
@@ -820,44 +821,25 @@ def test_get_item_autofills_blank_category(mock_patch, mock_get):
     assert patch_payload["PN Category"] == [101]
     assert item["PN Category"] == [{"id": 101, "value": "10"}]
 
-@patch('app.baserow_client.requests.get')
-def test_search_items_sends_search_param_and_caps_limit(mock_get):
-    """search_items() must send ?search=<query>&size=<capped_limit> in a single request."""
-    mock_resp = MagicMock()
-    mock_resp.status_code = 200
-    mock_resp.json.return_value = {
-        "results": [
-            {"id": 5, "Part Number": "40-00005", "Item description": "Capacitor 100nF"}
-        ],
-        "next": None
-    }
-    mock_get.return_value = mock_resp
-
+def test_search_items_matches_locally_and_does_not_use_baserow_search():
+    """search_items() filters all rows itself; Baserow's ?search= missed infix,
+    manufacturer and divider-less matches."""
+    rows = [
+        {"id": 1, "Part Number": "40-00057", "Revision": "A", "Item description": "R1, R2 CRGCQ1206F39R",
+         "Manufacturer": [{"id": 19, "value": "TE Connectivity"}]},
+        {"id": 2, "Part Number": "40-00022", "Revision": "A", "Item description": "Generic Resistor 1MOhm"},
+        {"id": 3, "Part Number": "20-00057", "Revision": "A", "Item description": "M4 x 8 Screw"},
+    ]
     client = BaserowClient()
-    results = client.search_items("cap", limit=50)
-
-    assert mock_get.call_count == 1
-    call_args = mock_get.call_args
-    params = call_args.kwargs.get("params") or call_args[1].get("params", {})
-    assert params.get("search") == "cap"
-    assert params.get("size") == 50
-    assert params.get("user_field_names") == "true"
-    assert len(results) == 1
-    assert results[0]["id"] == 5
-
-@patch('app.baserow_client.requests.get')
-def test_search_items_caps_limit_at_200(mock_get):
-    """search_items() must never request more than 200 rows."""
-    mock_resp = MagicMock()
-    mock_resp.status_code = 200
-    mock_resp.json.return_value = {"results": [], "next": None}
-    mock_get.return_value = mock_resp
-
-    client = BaserowClient()
-    client.search_items("xyz", limit=9999)
-
-    params = mock_get.call_args.kwargs.get("params") or mock_get.call_args[1].get("params", {})
-    assert params.get("size") == 200
+    with patch.object(client, "get_items", return_value=rows) as get_items:
+        assert [r["id"] for r in client.search_items("1206")] == [1]
+        assert [r["id"] for r in client.search_items("te connectivity")] == [1]
+        assert [r["id"] for r in client.search_items("4000057")] == [1]
+        # exact PN hit first, then the other match
+        assert [r["id"] for r in client.search_items("20-00057")] == [3]
+        assert [r["id"] for r in client.search_items("00057")] == [3, 1]
+        assert len(client.search_items("resistor", limit=0)) == 0
+        assert get_items.called
 
 @patch('app.baserow_client.requests.get')
 def test_get_top_level_items(mock_get):
@@ -865,7 +847,7 @@ def test_get_top_level_items(mock_get):
     mock_bom_resp.status_code = 200
     mock_bom_resp.json.return_value = {
         "results": [
-            {"id": 1, "Part Number": "10-00000", "Revision": "B", "Item description": "Production Item (Root)", "State": {"value": "Production Use"}},
+            {"id": 1, "Part Number": "10-00000", "Revision": "B", "Item description": "Production Item (Root)", "State": {"value": "Production Use"}, "Full PN": "10-00000 Rev.B", "Manufacturer": [{"id": 4, "value": "Acme"}]},
             {"id": 2, "Part Number": "20-00000", "Revision": "A", "Item description": "Engineering Item (Root)", "State": {"value": "Engineering Use"}},
             {"id": 3, "Part Number": "30-00000", "Revision": "A", "Item description": "Production Item (Child)", "State": {"value": "Production Use"}},
         ],
@@ -897,6 +879,9 @@ def test_get_top_level_items(mock_get):
     assert result["items"][0]["revision"] == "B"
     assert result["items"][0]["state"] == "Production Use"
     assert result["items"][0]["has_children"] is True
+    # searchable in the tree view too
+    assert result["items"][0]["full_pn"] == "10-00000 Rev.B"
+    assert result["items"][0]["manufacturer"] == "Acme"
 
 
 @patch('app.baserow_client.requests.get')

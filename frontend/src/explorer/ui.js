@@ -29,17 +29,6 @@ export async function withBusy(btn, fn, loadingHtml) {
   }
 }
 
-export function highlightText(text, query) {
-  if (!text) return '';
-  const safeText = escapeHtml(text);
-  if (!query) return safeText;
-
-  const safeQuery = escapeHtml(query);
-  const escapedQuery = safeQuery.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
-  const regex = new RegExp(`(${escapedQuery})`, 'gi');
-  return safeText.replace(regex, '<mark>$1</mark>');
-}
-
 export function showToast(message, type = 'success', progress = null) {
   const toastContainer = document.getElementById('toast-container');
   if (!toastContainer) return null;

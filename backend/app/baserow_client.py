@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from collections import defaultdict
 from dotenv import load_dotenv
 from PIL import Image as PILImage
+from app.item_search import search_rows, value_text
 
 load_dotenv()
 logger = logging.getLogger(__name__)
@@ -1770,6 +1771,8 @@ class BaserowClient:
                 "search_helper": row.get("Search helper") or row.get("Search Helper", ""),
                 "external_pn": row.get("External PN") or row.get("External Part Number", ""),
                 "notes": row.get("Notes", ""),
+                "full_pn": value_text(row.get("Full PN")),
+                "manufacturer": value_text(row.get("Manufacturer")),
                 "state": row_state,
                 "pn_tag": self.get_pn_tag(row.get("Part Number")),
                 "has_children": row_id in parent_ids,
@@ -1998,6 +2001,8 @@ class BaserowClient:
                 "search_helper": part.get("Search helper") or part.get("Search Helper", ""),
                 "external_pn": part.get("External PN") or part.get("External Part Number", ""),
                 "notes": part.get("Notes", ""),
+                "full_pn": value_text(part.get("Full PN")),
+                "manufacturer": value_text(part.get("Manufacturer")),
                 "state": state_val,
                 "problems_count": problems_count,
                 "pn_tag": self.get_pn_tag(part.get("Part Number")),
@@ -2480,19 +2485,15 @@ class BaserowClient:
         return self._get_all_rows(self.table_bom)
 
     def search_items(self, query: str, limit: int = 200):
-        """Search BOM items using Baserow's native full-text search.
-        Returns at most `limit` rows (capped at 200, Baserow's page max).
-        Never paginates — one request, fast."""
-        capped = min(max(1, limit), 200)
-        url = f"{self.api_url}/api/database/rows/table/{self.table_bom}/"
-        params = {
-            "user_field_names": "true",
-            "size": capped,
-            "search": query,
-        }
-        response = self._request("GET", url, headers=self.headers, params=params, timeout=15)
-        response.raise_for_status()
-        return response.json().get("results", [])
+        """Search BOM items by substring on every text field, manufacturer
+        names included, ignoring case and dividers ("4000057" finds
+        "40-00057"). Every query word must match. Best matches first (exact
+        PN / MPN hits, then PN prefix), at most `limit` rows.
+
+        Baserow's own ?search= was used before; its full-text mode matches
+        whole words only and skipped link fields, so it missed items.
+        See app/item_search.py."""
+        return search_rows(self.get_items(), query, limit=limit)
 
     def update_item(self, item_id, data):
         """Updates an item in the BOM table."""
