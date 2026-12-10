@@ -306,6 +306,12 @@
       "disposition": "",
       "why": "legacy Do Not Use, not covered by C.1 (review v3 suggestion)",
       "id": 526
+    },
+    "50-00010 Rev.A": {
+      "state": "Superseded",
+      "disposition": "Scrap",
+      "why": "Rev.B exists; Rev.A goes in the trash (Slava 2026-12-10)",
+      "id": 255
     }
   },
   "remove_bom_edges": [
