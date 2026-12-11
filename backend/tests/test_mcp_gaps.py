@@ -15,9 +15,18 @@ from app.baserow_client import BaserowClient
 from app.mcp_server import create_mcp_server
 from app import mcp_write_guard
 from tests.fake_baserow import (
+
+
     FakeBaserow, TABLE_ENV, TABLE_BOM, TABLE_ASSEMBLY, TABLE_INSTRUCTIONS,
-    TABLE_MANUFACTURERS, TABLE_SUPPLIERS, STATES,
+    TABLE_MANUFACTURERS, TABLE_SUPPLIERS, STATES, TABLE_APPROVED_MANUFACTURERS,
 )
+
+# A fully interchangeable (green) QI-001 revision assessment, confirmed by the user.
+GREEN_ASSESSMENT = {
+    "change_description": "test change",
+    "answers": {k: "no" for k in ("mpn", "q1", "q2", "q3", "q4", "q5", "q6", "q7", "coexist")},
+    "confirmed_by_user": True,
+}
 
 FAN_B = 20
 ASSY = 10
@@ -201,7 +210,7 @@ def test_supplier_is_not_an_item_argument_and_details_show_it_via_manufacturer(e
                        ("create_item", {"part_number": "40-00500", "description": "x"})):
         res = call(tool, supplier="Mouser", **args)
         assert "Unknown argument(s) ['supplier']" in res["error"]
-    assert "Unknown overrides ['supplier']" in call("create_item_revision", part_number_or_id=str(FAN_B),
+    assert "Unknown overrides ['supplier']" in call("create_item_revision", assessment=GREEN_ASSESSMENT, part_number_or_id=str(FAN_B), old_disposition="Use up",
                                                    overrides={"supplier": "Mouser"})["error"]
     assert fake.checksum() == before
     details = call("get_item_details", part_number_or_id=str(FAN_B))
@@ -309,7 +318,7 @@ def test_upload_directory_logo(env):
 
 def test_revision_repoints_work_instructions(env):
     fake, _, call = env
-    res = call("create_item_revision", part_number_or_id="40-00014 Rev.B")
+    res = call("create_item_revision", assessment=GREEN_ASSESSMENT, old_disposition="Use up", change_reference="ECO-QI-1 2026-11-19", part_number_or_id="40-00014 Rev.B")
     assert res["ok"] is True, res
     new_id = res["new"]["id"]
     assert res["new"]["full_pn"] == "40-00014 Rev.C"
@@ -336,14 +345,14 @@ def test_revision_repoints_work_instructions(env):
 
 def test_revision_without_wi_repoint_leaves_steps(env):
     fake, _, call = env
-    res = call("create_item_revision", part_number_or_id=str(FAN_B), repoint_work_instructions=False)
+    res = call("create_item_revision", assessment=GREEN_ASSESSMENT, old_disposition="Use up", change_reference="ECO-QI-1 2026-11-19", part_number_or_id=str(FAN_B), repoint_work_instructions=False)
     assert res["ok"] is True and res["work_instruction_steps_repointed"] == []
     assert link_ids(row(fake, TABLE_INSTRUCTIONS, 133)["Child Item"]) == [FAN_B]
 
 
 def test_revision_copy_fields_and_overrides(env):
     fake, _, call = env
-    res = call("create_item_revision", part_number_or_id=str(FAN_B), copy_fields=["notes", "images"],
+    res = call("create_item_revision", assessment=GREEN_ASSESSMENT, old_disposition="Use up", change_reference="ECO-QI-1 2026-11-19", part_number_or_id=str(FAN_B), copy_fields=["notes", "images"],
                overrides={"source_url": NEW_LINK, "external_pn": "CFM-8015BF-230-301-20",
                           "manufacturer": "Same Sky", "description": "Fan 80mm 230V (Same Sky)"})
     assert res["ok"] is True, res
@@ -357,9 +366,9 @@ def test_revision_copy_fields_and_overrides(env):
     assert new["Item description"] == "Fan 80mm 230V (Same Sky)"
     old = row(fake, TABLE_BOM, FAN_B)
     assert old["Source URL"] == OLD_LINK
-    assert link_ids(old["State"]) == [STATES["EOL"]]
+    assert link_ids(old["State"]) == [STATES["Superseded"]]
 
-    default = call("create_item_revision", part_number_or_id=res["new"]["full_pn"])
+    default = call("create_item_revision", assessment=GREEN_ASSESSMENT, old_disposition="Use up", change_reference="ECO-QI-1 2026-11-19", part_number_or_id=res["new"]["full_pn"])
     newer = row(fake, TABLE_BOM, default["new"]["id"])
     assert newer["Source URL"] == NEW_LINK
     assert newer["Image"] == []
@@ -368,11 +377,11 @@ def test_revision_copy_fields_and_overrides(env):
 def test_revision_rejects_bad_options_before_writing(env):
     fake, _, call = env
     before = fake.checksum()
-    assert "Unknown copy_fields" in call("create_item_revision", part_number_or_id=str(FAN_B),
+    assert "Unknown copy_fields" in call("create_item_revision", assessment=GREEN_ASSESSMENT, old_disposition="Use up", change_reference="ECO-QI-1 2026-11-19", part_number_or_id=str(FAN_B),
                                          copy_fields=["colour"])["error"]
-    assert "Unknown overrides" in call("create_item_revision", part_number_or_id=str(FAN_B),
+    assert "Unknown overrides" in call("create_item_revision", assessment=GREEN_ASSESSMENT, old_disposition="Use up", change_reference="ECO-QI-1 2026-11-19", part_number_or_id=str(FAN_B),
                                        overrides={"Source URL": "x"})["error"]
-    assert "manufacturer" in call("create_item_revision", part_number_or_id=str(FAN_B),
+    assert "manufacturer" in call("create_item_revision", assessment=GREEN_ASSESSMENT, old_disposition="Use up", change_reference="ECO-QI-1 2026-11-19", part_number_or_id=str(FAN_B),
                                   overrides={"manufacturer": "Nobody"})["error"]
     assert fake.checksum() == before
 
@@ -503,7 +512,7 @@ def test_dry_run_writes_nothing_and_reports_diff(env, isolated_audit_log):
 def test_dry_run_revision_previews_without_writing(env):
     fake, _, call = env
     before = fake.checksum()
-    res = call("create_item_revision", part_number_or_id=str(FAN_B), dry_run=True,
+    res = call("create_item_revision", assessment=GREEN_ASSESSMENT, old_disposition="Use up", change_reference="ECO-QI-1 2026-11-19", part_number_or_id=str(FAN_B), dry_run=True,
                overrides={"source_url": NEW_LINK})
     assert fake.checksum() == before
     preview = res["result_preview"]
@@ -556,7 +565,7 @@ def test_audit_log_and_revert_update(env, isolated_audit_log):
 def test_revert_revision_restores_original_state(env):
     fake, _, call = env
     before = fake.checksum()
-    res = call("create_item_revision", part_number_or_id=str(FAN_B), copy_fields=[],
+    res = call("create_item_revision", assessment=GREEN_ASSESSMENT, old_disposition="Use up", change_reference="ECO-QI-1 2026-11-19", part_number_or_id=str(FAN_B), copy_fields=[],
                overrides={"source_url": NEW_LINK})
     assert res["ok"] is True and fake.checksum() != before
     done = call("revert_change", change_id=res["change_id"], confirm=True)
@@ -669,7 +678,7 @@ def test_row_cache_is_invalidated_by_writes_and_copies_rows(env):
 
 def test_write_tool_reads_fresh_rows_after_its_own_write(env):
     fake, _, call = env
-    res = call("create_item_revision", part_number_or_id=str(FAN_B))
+    res = call("create_item_revision", assessment=GREEN_ASSESSMENT, old_disposition="Use up", change_reference="ECO-QI-1 2026-11-19", part_number_or_id=str(FAN_B))
     new_id = res["new"]["id"]
     # The WI re-point ran after add_revision wrote rows, so it must have seen fresh data.
     assert link_ids(row(fake, TABLE_INSTRUCTIONS, 133)["Child Item"]) == [new_id]
@@ -716,11 +725,11 @@ def test_unknown_arguments_are_rejected(env):
 
 # ---------------------------------------------------------------- B3: category and default lifecycle state
 
-def test_create_item_default_state_is_stored_spelling(env):
+def test_create_item_default_state_is_development(env):
     fake, _, call = env
     res = call("create_item", part_number="40-00400", description="Default state part")
     assert "error" not in res, res
-    assert row(fake, TABLE_BOM, res["item"]["id"])["State"] == [{"id": STATES["Engineerig Use"], "value": "Engineerig Use"}]
+    assert row(fake, TABLE_BOM, res["item"]["id"])["State"] == [{"id": STATES["Development"], "value": "Development"}]
     assert "warnings" not in res
 
 
@@ -822,3 +831,98 @@ def test_directory_deletes_honour_dry_run(env):
     assert call("delete_manufacturer", manufacturer="NMB", dry_run=True)["would_write"][0]["row_id"] == 1
     assert call("delete_contact", contact="Jo Sales", dry_run=True)["would_write"][0]["row_id"] == 5
     assert fake.checksum() == before
+
+# ---------------------------------------------------------------- QI-001 approved manufacturers
+def test_approved_manufacturer_crud_and_item_flags(env):
+    fake, _, call = env
+    res = call(
+        "add_approved_manufacturer",
+        part_number_or_id="40-00014 Rev.B",
+        manufacturer="NMB",
+        mpn="NMB-3110KL",
+        suppliers=["Mouser"],
+        status="Approved",
+        evaluation_reference="CERT-1",
+        source_url="https://example.com/nmb",
+    )
+    assert res.get("ok") is True, res
+    row_id = res["approved_manufacturer"]["id"]
+
+    listed = call("list_approved_manufacturers", part_number_or_id="40-00014 Rev.B")
+    assert listed["count"] == 1, listed
+    approved = listed["approved_manufacturers"][0]
+    assert approved["MPN"] == "NMB-3110KL"
+    assert approved["Status"]["value"] == "Approved"
+    assert approved["Suppliers"][0]["value"] == "Mouser"
+
+    duplicate = call(
+        "add_approved_manufacturer", part_number_or_id="40-00014 Rev.B",
+        manufacturer="NMB", mpn="NMB-3110KL",
+    )
+    assert "already has" in duplicate["error"]
+
+    # D-07: one Approved MPN per item revision while the setting is on.
+    second = call(
+        "add_approved_manufacturer", part_number_or_id="40-00014 Rev.B",
+        manufacturer="Same Sky", mpn="CUI-1", status="Approved",
+    )
+    assert "one Approved MPN" in second["error"], second
+    review = call(
+        "add_approved_manufacturer", part_number_or_id="40-00014 Rev.B",
+        manufacturer="Same Sky", mpn="CUI-1", status="To review",
+    )
+    assert review.get("ok") is True, review
+    promote = call("update_approved_manufacturer", row_id=str(review["approved_manufacturer"]["id"]), status="Approved")
+    assert "one Approved MPN" in promote["error"], promote
+
+    updated = call("update_approved_manufacturer", row_id=str(row_id), mpn="NMB-3110KL-A", status="Alternate")
+    assert updated.get("ok") is True, updated
+    assert row(fake, TABLE_APPROVED_MANUFACTURERS, row_id)["MPN"] == "NMB-3110KL-A"
+
+    flags = call(
+        "update_item", part_number_or_id=str(FAN_B), serialized=True,
+        patient_contacting=True, critical_component=True,
+        critical_component_list_item_no="CC-7",
+    )
+    assert "error" not in flags, flags
+    updated_row = row(fake, TABLE_BOM, FAN_B)
+    assert updated_row["Serialized"] is True
+    assert updated_row["Patient contacting"] is True
+    assert updated_row["Critical component"] is True
+    assert updated_row["Critical component list item no."] == "CC-7"
+
+
+# ---------------------------------------------------------------- QI-001 revision assessment
+def test_revision_without_assessment_returns_the_questions_and_writes_nothing(env):
+    fake, _, call = env
+    before = fake.checksum()
+    res = call("create_item_revision", part_number_or_id="40-00014 Rev.B",
+               old_disposition="Use up", change_reference="ECO-1")
+    assert res["assessment_required"] is True and res["ok"] is False
+    assert [q["id"] for q in res["questions"]][:2] == ["mpn", "q1"]
+    assert {"questions", "prefill", "where_used", "allowed_dispositions", "requires"} <= set(res)
+    assert res["where_used"]["parents"] == ["55-00022 Rev.A"], res["where_used"]
+    assert fake.checksum() == before
+
+
+def test_binding_red_needs_override_and_confirmation(env, monkeypatch):
+    fake, _, call = env
+    monkeypatch.setenv("ERA_FFF_ENFORCEMENT", "always")
+    before = fake.checksum()
+    red = {**GREEN_ASSESSMENT, "answers": {**GREEN_ASSESSMENT["answers"], "q2": "yes"}}
+    args = dict(part_number_or_id="40-00014 Rev.B", old_disposition="Use up", change_reference="ECO-1")
+    res = call("create_item_revision", assessment=red, **args)
+    assert "new PN is required" in res["error"] and res["evaluation"]["result"] == "red"
+    unconfirmed = call("create_item_revision", assessment={**GREEN_ASSESSMENT, "confirmed_by_user": False}, **args)
+    assert "confirmed_by_user" in unconfirmed["error"]
+    amber = {**GREEN_ASSESSMENT, "answers": {**GREEN_ASSESSMENT["answers"], "q7": "yes"}}
+    assert "allows only" in call("create_item_revision", assessment=amber, **args)["error"]
+    assert fake.checksum() == before
+
+    ok = call("create_item_revision", assessment={**red, "override": "Customer accepted, ECO board 12"}, **args)
+    assert ok["ok"] is True, ok
+    assert ok["assessment"]["result"] == "red" and ok["assessment"]["override"]["justification"]
+    stored = call("get_revision_assessment", part_number_or_id=ok["new"]["full_pn"])["assessment"]
+    assert stored["result"] == "red" and stored["confirmed_by_user"] is True
+    assert stored["via"].startswith("mcp:") and stored["old_revision_disposition"] == "Use up"
+    assert stored["change_reference"] == "ECO-1"

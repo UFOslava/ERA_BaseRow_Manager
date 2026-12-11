@@ -5,6 +5,14 @@ from unittest.mock import MagicMock, patch
 from app.baserow_client import BaserowClient
 from app.mcp_server import create_mcp_server, run_mcp_stdio, run_mcp_sse, start_mcp_background, _find_item_by_pn_or_id
 
+# A fully interchangeable (green) QI-001 revision assessment, confirmed by the user.
+GREEN_ASSESSMENT = {
+    "change_description": "test change",
+    "answers": {k: "no" for k in ("mpn", "q1", "q2", "q3", "q4", "q5", "q6", "q7", "coexist")},
+    "confirmed_by_user": True,
+}
+
+
 
 @pytest.fixture
 def mock_client():
@@ -16,11 +24,15 @@ def mock_client():
         {"prefix": "EL-PCBA", "name": "PCBA", "category": "Electronics"},
         {"prefix": "ME-CHAS", "name": "Chassis", "category": "Mechanical"}
     ]
-    # Same shape as BaserowClient.states_map; 'Engineerig Use' is the real database spelling.
+    # Same shape as BaserowClient.states_map. The legacy names stay during the QI-001
+    # transition so the existing rows in the fixture still read back; the canonical states
+    # are the ones new writes use.
     client.states_map = {
         name: {"id": sid, "name": name}
         for name, sid in (("Production Use", 1), ("Engineerig Use", 2), ("Unknown", 3),
-                          ("Finish Stock (Use Up)", 4), ("EOL", 5), ("Do Not Use (Discard)", 6))
+                          ("Finish Stock (Use Up)", 4), ("EOL", 5), ("Do Not Use (Discard)", 6),
+                          ("Development", 7), ("Released", 8), ("Superseded", 9),
+                          ("Obsolete", 10))
     }
     client.get_state_id.side_effect = lambda name: BaserowClient.get_state_id(client, name)
 
@@ -342,7 +354,7 @@ def test_create_and_update_item_tools(mock_client):
 
         # Create item
         res_create = await server.call_tool("create_item", {
-            "part_number": "ME-CHAS-001",
+            "part_number": "20-00001",
             "name": "Alu Chassis",
             "category": "Mechanical",
             "price_per_unit": 25.50,
@@ -352,7 +364,7 @@ def test_create_and_update_item_tools(mock_client):
         assert "Successfully created" in data_create["message"]
         mock_client.create_bom_item.assert_called_once()
         payload = mock_client.create_bom_item.call_args[0][0]
-        assert payload["Part Number"] == "ME-CHAS-001"
+        assert payload["Part Number"] == "20-00001"
         assert payload["Item description"] == "Alu Chassis"
         assert payload["Price per unit"] == 25.50
         assert "Name" not in payload
@@ -2712,6 +2724,7 @@ def test_create_item_revision_success(mock_client):
     """Cover create_item_revision tool success with exact result shapes and revision increment A->B."""
     async def _test():
         # Item 1 is ASY-TOP-001 Rev.A
+        mock_client.plan_revision.return_value = {"next_revision": "B"}
         mock_client.add_revision.return_value = {
             "id": 100,
             "Part Number": "ASY-TOP-001",
@@ -2723,9 +2736,10 @@ def test_create_item_revision_success(mock_client):
         }
 
         server = create_mcp_server(mock_client)
-        res = await server.call_tool("create_item_revision", {
+        res = await server.call_tool("create_item_revision", {"assessment": GREEN_ASSESSMENT,
             "part_number_or_id": "ASY-TOP-001 Rev.A",
-            "old_state": "EOL"
+            "old_disposition": "Scrap",
+            "change_reference": "ECO-42 2026-11-19"
         })
         data = json.loads(res.content[0].text)
 
@@ -2734,7 +2748,8 @@ def test_create_item_revision_success(mock_client):
         assert data["old"] == {
             "id": 1,
             "full_pn": "ASY-TOP-001 Rev.A",
-            "state": "EOL"
+            "state": "Superseded",
+            "disposition": "Scrap",
         }
         assert data["new"] == {
             "id": 100,
@@ -2744,24 +2759,30 @@ def test_create_item_revision_success(mock_client):
         assert data["edges_repointed"] == 2
         assert data["children_copied"] == 3
         assert "Created revision B (ASY-TOP-001 Rev.B) replacing ASY-TOP-001 Rev.A" in data["message"]
-        mock_client.add_revision.assert_called_once_with(1, old_state="EOL")
+        mock_client.add_revision.assert_called_once_with(
+            1,
+            old_disposition="Scrap",
+            change_reference="ECO-42 2026-11-19",
+            old_state=None,
+        )
 
     asyncio.run(_test())
 
 
-def test_create_item_revision_increments_z_to_aa(mock_client):
-    """Cover revision increment Z->AA."""
+def test_create_item_revision_increments_y_to_aa(mock_client):
+    """Cover revision increment Y->AA."""
     async def _test():
-        # Create an item with revision Z
-        item_z = {
+        # Create an item with revision Y (Z is not a QI-001 revision letter)
+        item_y = {
             "id": 99,
             "Part Number": "40-00127",
-            "Full PN": "40-00127 Rev.Z",
-            "Revision": "Z",
+            "Full PN": "40-00127 Rev.Y",
+            "Revision": "Y",
             "State": {"value": "Production Use"}
         }
-        mock_client.get_item.return_value = item_z
-        mock_client.get_items.return_value = [item_z]
+        mock_client.get_item.return_value = item_y
+        mock_client.get_items.return_value = [item_y]
+        mock_client.plan_revision.return_value = {"next_revision": "AA"}
         mock_client.add_revision.return_value = {
             "id": 101,
             "Part Number": "40-00127",
@@ -2773,24 +2794,32 @@ def test_create_item_revision_increments_z_to_aa(mock_client):
         }
 
         server = create_mcp_server(mock_client)
-        res = await server.call_tool("create_item_revision", {
-            "part_number_or_id": "40-00127 Rev.Z"
+        res = await server.call_tool("create_item_revision", {"assessment": GREEN_ASSESSMENT,
+            "part_number_or_id": "40-00127 Rev.Y",
+            "old_disposition": "Use up",
+            "change_reference": "ECO-7 2026-11-19"
         })
         data = json.loads(res.content[0].text)
 
         assert data["ok"] is True
         assert data["action"] == "revised"
-        assert data["old"]["full_pn"] == "40-00127 Rev.Z"
+        assert data["old"]["full_pn"] == "40-00127 Rev.Y"
         assert data["new"]["revision"] == "AA"
         assert data["new"]["full_pn"] == "40-00127 Rev.AA"
-        mock_client.add_revision.assert_called_once_with(99, old_state="EOL")
+        mock_client.add_revision.assert_called_once_with(
+            99,
+            old_disposition="Use up",
+            change_reference="ECO-7 2026-11-19",
+            old_state=None,
+        )
 
     asyncio.run(_test())
 
 
-def test_create_item_revision_old_states_allowed(mock_client):
-    """Cover allowed old_state values: 'Finish Stock (Use Up)' and 'Do Not Use (Discard)'."""
+def test_create_item_revision_dispositions_allowed(mock_client):
+    """Cover the five QI-001 dispositions on the retired old revision."""
     async def _test():
+        mock_client.plan_revision.return_value = {"next_revision": "B"}
         mock_client.add_revision.return_value = {
             "id": 102,
             "Part Number": "ASY-TOP-001",
@@ -2802,44 +2831,41 @@ def test_create_item_revision_old_states_allowed(mock_client):
 
         server = create_mcp_server(mock_client)
 
-        # 1. Finish Stock (Use Up)
-        res1 = await server.call_tool("create_item_revision", {
-            "part_number_or_id": "1",
-            "old_state": "Finish Stock (Use Up)"
-        })
-        data1 = json.loads(res1.content[0].text)
-        assert data1["ok"] is True
-        assert data1["old"]["state"] == "Finish Stock (Use Up)"
-        mock_client.add_revision.assert_called_with(1, old_state="Finish Stock (Use Up)")
+        for disposition in ("Use up", "Return to supplier"):
+            res = await server.call_tool("create_item_revision", {"assessment": GREEN_ASSESSMENT,
+                "part_number_or_id": "1",
+                "old_disposition": disposition,
+                "change_reference": "ECO-1 2026-11-19",
+            })
+            data = json.loads(res.content[0].text)
+            assert data["ok"] is True
+            assert data["old"]["state"] == "Superseded"
+            assert data["old"]["disposition"] == disposition
 
-        # 2. Do Not Use (Discard)
-        res2 = await server.call_tool("create_item_revision", {
-            "part_number_or_id": "1",
-            "old_state": "Do Not Use (Discard)"
-        })
-        data2 = json.loads(res2.content[0].text)
-        assert data2["ok"] is True
-        assert data2["old"]["state"] == "Do Not Use (Discard)"
-        mock_client.add_revision.assert_called_with(1, old_state="Do Not Use (Discard)")
+        mock_client.add_revision.assert_called_with(
+            1,
+            old_disposition="Return to supplier",
+            change_reference="ECO-1 2026-11-19",
+            old_state=None,
+        )
 
     asyncio.run(_test())
 
 
-def test_create_item_revision_invalid_old_state(mock_client):
-    """Cover rejection of invalid old_state listing allowed values."""
+def test_create_item_revision_invalid_disposition(mock_client):
+    """Cover rejection of a missing/invalid old_disposition, listing the five options."""
     async def _test():
         server = create_mcp_server(mock_client)
-        res = await server.call_tool("create_item_revision", {
+        res = await server.call_tool("create_item_revision", {"assessment": GREEN_ASSESSMENT,
             "part_number_or_id": "ASY-TOP-001",
-            "old_state": "Production Use"
+            "old_disposition": "Production Use"
         })
         data = json.loads(res.content[0].text)
 
         assert data["ok"] is False
-        assert "Invalid old_state 'Production Use'" in data["error"]
-        assert "EOL" in data["error"]
-        assert "Finish Stock (Use Up)" in data["error"]
-        assert "Do Not Use (Discard)" in data["error"]
+        assert "old_disposition is required" in data["error"]
+        assert "Use up" in data["error"]
+        assert "Return to supplier" in data["error"]
         mock_client.add_revision.assert_not_called()
 
     asyncio.run(_test())
@@ -2850,8 +2876,9 @@ def test_create_item_revision_unknown_item(mock_client):
     async def _test():
         mock_client.get_item.return_value = None
         server = create_mcp_server(mock_client)
-        res = await server.call_tool("create_item_revision", {
-            "part_number_or_id": "UNKNOWN-PN-999"
+        res = await server.call_tool("create_item_revision", {"assessment": GREEN_ASSESSMENT,
+            "part_number_or_id": "UNKNOWN-PN-999",
+            "old_disposition": "Scrap"
         })
         data = json.loads(res.content[0].text)
 
@@ -2867,6 +2894,7 @@ def test_create_item_revision_bare_pn_ambiguity(mock_client):
     """Cover bare PN picking most current revision and annotating _ambiguous_matches."""
     async def _test():
         # A-001 has id 10 (Rev.A, EOL) and id 11 (Rev.B, Production Use) in mock_client
+        mock_client.plan_revision.return_value = {"next_revision": "C"}
         mock_client.add_revision.return_value = {
             "id": 12,
             "Part Number": "A-001",
@@ -2877,8 +2905,10 @@ def test_create_item_revision_bare_pn_ambiguity(mock_client):
         }
 
         server = create_mcp_server(mock_client)
-        res = await server.call_tool("create_item_revision", {
-            "part_number_or_id": "A-001"
+        res = await server.call_tool("create_item_revision", {"assessment": GREEN_ASSESSMENT,
+            "part_number_or_id": "A-001",
+            "old_disposition": "Hold",
+            "change_reference": "ECO-9 2026-11-19"
         })
         data = json.loads(res.content[0].text)
 
@@ -2888,7 +2918,12 @@ def test_create_item_revision_bare_pn_ambiguity(mock_client):
         assert data["old"]["full_pn"] == "A-001 Rev.B"
         assert "_ambiguous_matches" in data
         assert len(data["_ambiguous_matches"]) >= 2
-        mock_client.add_revision.assert_called_once_with(11, old_state="EOL")
+        mock_client.add_revision.assert_called_once_with(
+            11,
+            old_disposition="Hold",
+            change_reference="ECO-9 2026-11-19",
+            old_state=None,
+        )
 
     asyncio.run(_test())
 
@@ -2896,22 +2931,21 @@ def test_create_item_revision_bare_pn_ambiguity(mock_client):
 def test_baserow_client_add_revision_edge_repointing_and_uom_preservation():
     """
     Direct test of BaserowClient.add_revision with mock HTTP:
-    - increments revision (A -> B, and Z -> AA)
+    - increments revision (A -> B, and Y -> AA)
     - re-points parents (edge where old revision is child) to new row
     - copies children with UoM preserved (edge Measurement UoM -> child Consumption UoM -> child Purchase UoM)
-    - sets old revision state to old_state
-    - rejects invalid old_state
+    - sets old revision state to Superseded with its disposition
+    - rejects an invalid old_disposition
     """
     from app.baserow_client import BaserowClient
 
-    # 1. Invalid old_state rejected
+    # 1. Invalid old_disposition rejected
     client = BaserowClient()
     with pytest.raises(ValueError) as excinfo:
-        client.add_revision(10, old_state="Invalid State")
-    assert "Invalid old_state 'Invalid State'" in str(excinfo.value)
-    assert "EOL" in str(excinfo.value)
-    assert "Finish Stock (Use Up)" in str(excinfo.value)
-    assert "Do Not Use (Discard)" in str(excinfo.value)
+        client.add_revision(10, old_disposition="Invalid State")
+    assert "Invalid disposition" in str(excinfo.value)
+    assert "Use up" in str(excinfo.value)
+    assert "Return to supplier" in str(excinfo.value)
 
     # 2. Test full execution of add_revision
     src_item = {
@@ -2920,7 +2954,10 @@ def test_baserow_client_add_revision_edge_repointing_and_uom_preservation():
         "Revision": "A",
         "Item description": "Sensor Module",
         "State": [{"id": 1, "value": "Production Use"}],
-        "Blackbox": False
+        "Blackbox": False,
+        "Disposition": [],
+        "Change reference": "",
+        "Revision Assessment": "",
     }
 
     all_items = [
@@ -2974,7 +3011,10 @@ def test_baserow_client_add_revision_edge_repointing_and_uom_preservation():
     mock_client.get_items = MagicMock(return_value=all_items)
     mock_client._get_all_rows = MagicMock(return_value=assembly_rows)
     mock_client.create_assembly = MagicMock(return_value={"id": 999})
-    mock_client.get_state_id = MagicMock(side_effect=lambda s: [4] if s == "EOL" else [1])
+    mock_client.get_state_id = MagicMock(side_effect=lambda s: {
+        "Superseded": [9], "Development": [7], "EOL": [4]
+    }.get(s, [1]))
+    mock_client.get_select_options = MagicMock(return_value=[{"id": 501, "value": "Scrap"}])
     mock_client.scanner = MagicMock()
 
     # Mock _request for GET (src_item), POST (create new item), PATCH (repointing & EOL)
@@ -2999,7 +3039,9 @@ def test_baserow_client_add_revision_edge_repointing_and_uom_preservation():
 
     mock_client._request = MagicMock(side_effect=fake_request)
 
-    res_item = mock_client.add_revision(10, old_state="EOL")
+    res_item = mock_client.add_revision(
+        10, old_disposition="Scrap", change_reference="ECO-3 2026-11-19"
+    )
 
     assert res_item["id"] == 11
     assert res_item["Revision"] == "B"
@@ -3023,9 +3065,9 @@ def test_baserow_client_add_revision_edge_repointing_and_uom_preservation():
     assert f"/{mock_client.table_assembly}/202/" in repoint_calls[1][0][1]
     assert repoint_calls[1][1]["json"] == {"Contains": [11]}
 
-    # Check old item state set to EOL
+    # Check old item retired to Superseded with its disposition
     eol_call = [c for c in patch_calls if f"table/{mock_client.table_bom}/10/" in c[0][1]][0]
-    assert eol_call[1]["json"] == {"State": [4]}
+    assert eol_call[1]["json"] == {"State": [9], "Disposition": 501}
 
     # Verify children copied with UoM preserved:
     # 3 create_assembly calls for children 20, 30, 40

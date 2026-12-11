@@ -164,7 +164,7 @@ def test_seed_default_data_pn_categories_and_states(monkeypatch, tmp_path):
         seeded = seed_default_data("http://localhost:7070", {"Authorization": "Token t"}, table_ids)
         assert len(seeded) > 0
         assert any("PN Category 10" in s for s in seeded)
-        assert any("Item State: Production Use" in s for s in seeded)
+        assert any("Item State: Development" in s for s in seeded)
         assert any("Problem Definitions file created (empty)" in s for s in seeded)
 
 
@@ -324,6 +324,7 @@ def test_discover_baserow_schema_complete():
             "BASEROW_TABLE_MANUFACTURERS": "683",
             "BASEROW_TABLE_SUPPLIERS": "682",
             "BASEROW_TABLE_CONTACTS": "684",
+            "BASEROW_TABLE_APPROVED_MANUFACTURERS": "48541",
         }, clear=False):
             res = discover_baserow_schema()
             assert res["is_complete"] is True
@@ -349,6 +350,7 @@ def test_get_auth_status_summary():
             "BASEROW_TABLE_MANUFACTURERS": "683",
             "BASEROW_TABLE_SUPPLIERS": "682",
             "BASEROW_TABLE_CONTACTS": "684",
+            "BASEROW_TABLE_APPROVED_MANUFACTURERS": "48541",
         }, clear=False):
             status = get_auth_status_summary()
             assert status["is_complete"] is True
@@ -424,6 +426,7 @@ def test_discover_baserow_schema_aliases_and_normalization():
             "BASEROW_TABLE_MANUFACTURERS": "683",
             "BASEROW_TABLE_SUPPLIERS": "682",
             "BASEROW_TABLE_CONTACTS": "684",
+            "BASEROW_TABLE_APPROVED_MANUFACTURERS": "48541",
         }, clear=False):
             res = discover_baserow_schema()
             bom_fields = {f["name"]: f for f in res["tables"]["BOM"]["fields"]}

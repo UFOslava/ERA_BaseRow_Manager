@@ -1,4 +1,5 @@
 import { escapeHtml } from './escape.js';
+import { openRevisionDialog } from './revision-dialog.js';
 import { canonicalStateName, lookupByState } from './states.js';
 import { fetchBomTree, fetchTopLevelItems, fetchItem, updateItem, fetchScanStatus, getHealth, fetchRules, fetchManufacturers, uploadDatasheet, fetchFlatItems, searchItems, createAssembly, updateAssembly, deleteAssembly, createItem, duplicateItem, recategorizeItem, addItemRevision, fetchInstructionSets, fetchInstructionSetDetails, createInstructionStep, updateInstructionStep, deleteInstructionStep, reorderInstructionSteps, deleteInstructionSet, fetchQuickActionTemplates, fetchStates, fetchWiTemplates, fetchUoMs, exportWiDocument, checkGlobalAuthStatus } from './api.js';
 import {
@@ -3562,27 +3563,29 @@ function renderRevisionTags(currentItem) {
   addTag.textContent = '+ Add';
   addTag.title = 'Add New Revision';
   addTag.style.cursor = 'pointer';
-  addTag.addEventListener('click', async (e) => {
+  addTag.addEventListener('click', (e) => {
     e.preventDefault();
     if (isBusy) return;
-    const restoreTag = setButtonLoading(addTag, '⏳');
-    setIsBusy(true);
-    document.body.classList.add('ui-busy');
-    try {
-      showToast('Creating new revision...');
-      const newItem = await addItemRevision(currentItem.id);
+    openAddRevisionModal(currentItem);
+  });
+  revisionTagsContainer.appendChild(addTag);
+}
+
+// New Revision: the QI-001 revision assessment dialog lives in revision-dialog.js.
+function openAddRevisionModal(item) {
+  return openRevisionDialog(item, {
+    isBusy: () => isBusy,
+    setBusy: (busy) => {
+      setIsBusy(busy);
+      document.body.classList.toggle('ui-busy', busy);
+    },
+    onError: (message) => showToast(`Failed to open the revision assessment: ${message}`, 'error'),
+    onCreated: (newItem) => {
       showToast(`Revision ${newItem.Revision || ''} created!`);
       setIsFlatItemsLoaded(false);
       navigateToItem(newItem.id);
-    } catch (err) {
-      showToast(`Failed to create revision: ${err.message}`, 'error');
-      restoreTag();
-    } finally {
-      setIsBusy(false);
-      document.body.classList.remove('ui-busy');
     }
   });
-  revisionTagsContainer.appendChild(addTag);
 }
 
 // Create Item Dialog Logic
