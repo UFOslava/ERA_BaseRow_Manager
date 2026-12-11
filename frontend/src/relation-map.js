@@ -20,11 +20,16 @@ let disabledCategories = new Set();
 let disabledStates = new Set();
 
 const STATE_COLORS = {
+  "Released": "#00FF00",
+  "Development": "hsl(210, 75%, 50%)",
+  "Superseded": "hsl(38, 95%, 50%)",
+  "EOL": "hsl(25, 75%, 45%)",
+  "Obsolete": "hsl(355, 80%, 50%)",
+  "Unknown": "hsl(0, 0%, 60%)",
+  // Legacy (pre-QI-001) names, still rows in the states table
   "Production Use": "#00FF00",
   "Engineering Use": "hsl(210, 75%, 50%)",
-  "Unknown": "hsl(0, 0%, 60%)",
   "Finish Stock (Use Up)": "hsl(38, 95%, 50%)",
-  "EOL": "hsl(25, 75%, 45%)",
   "Do Not Use (Discard)": "hsl(355, 80%, 50%)"
 };
 

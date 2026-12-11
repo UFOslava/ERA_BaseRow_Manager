@@ -153,7 +153,7 @@ When deploying with Dockge, put the same values in the stack's `.env` pane inste
 | :--- | :--- | :--- |
 | `BASEROW_API_URL` | Base URL of the Baserow instance | `http://localhost:7070` |
 | `BASEROW_TOKEN` | Baserow database token (required) | |
-| `BASEROW_ADMIN_EMAIL`, `BASEROW_ADMIN_PASSWORD` | Baserow admin login, used to create missing tables and fields | |
+| `BASEROW_ADMIN_EMAIL`, `BASEROW_ADMIN_PASSWORD` | Optional Baserow admin login, used only to create missing tables and fields and by the migration scripts. Backups and restores use the database token and the table ids below. | |
 | `BASEROW_TABLE_BOM` | Items (BOM) table | `508` |
 | `BASEROW_TABLE_ASSEMBLY` | Parent/child assembly edges | `701` |
 | `BASEROW_TABLE_INSTRUCTIONS` | Work instruction steps | `5770` |

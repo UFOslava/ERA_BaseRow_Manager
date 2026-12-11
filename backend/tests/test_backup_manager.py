@@ -40,7 +40,7 @@ def mock_schema():
 def test_create_backup_archive_and_metrics(mock_schema):
     with tempfile.TemporaryDirectory() as tmpdir:
         with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
-             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
              patch("app.backup_manager.fetch_all_table_rows") as mock_fetch_rows, \
              patch("app.backup_manager.download_attachment", return_value=b"fake_image_bytes"):
             
@@ -197,7 +197,7 @@ def test_retention_policy_thursday_vs_daily():
 def test_restore_backup_creates_safety_and_restores_rows(mock_schema):
     with tempfile.TemporaryDirectory() as tmpdir:
         with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
-             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
              patch("app.backup_manager.create_backup") as mock_create_backup, \
              patch("app.backup_manager.fetch_all_table_rows", return_value=[]), \
              patch("requests.post") as mock_post, \
@@ -237,7 +237,7 @@ def test_second_identical_backup_reuses_blobs(mock_schema):
     """
     with tempfile.TemporaryDirectory() as tmpdir:
         with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
-             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
              patch("app.backup_manager.fetch_all_table_rows") as mock_fetch_rows, \
              patch("app.backup_manager.download_attachment") as mock_download:
 
@@ -280,7 +280,7 @@ def test_thin_artifact_size_far_smaller_than_legacy(mock_schema):
         large_body = b"X" * (2 * 1024 * 1024)
 
         with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
-             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
              patch("app.backup_manager.fetch_all_table_rows") as mock_fetch_rows, \
              patch("app.backup_manager.download_attachment", return_value=large_body):
 
@@ -321,7 +321,7 @@ def test_read_manifest_list_delete_on_new_artifact(mock_schema):
     """
     with tempfile.TemporaryDirectory() as tmpdir:
         with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
-             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
              patch("app.backup_manager.fetch_all_table_rows") as mock_fetch_rows, \
              patch("app.backup_manager.download_attachment", return_value=b"test_bytes"):
 
@@ -442,7 +442,7 @@ def test_restore_backup_new_and_legacy_artifacts(mock_schema):
     """
     with tempfile.TemporaryDirectory() as tmpdir:
         with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
-             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
              patch("app.backup_manager.create_backup") as mock_create_backup, \
              patch("app.backup_manager.fetch_all_table_rows", return_value=[]), \
              patch("requests.post") as mock_post, \
@@ -503,7 +503,7 @@ def test_materialize_full_archive_new_and_legacy(mock_schema):
     """
     with tempfile.TemporaryDirectory() as tmpdir:
         with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
-             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
              patch("app.backup_manager.fetch_all_table_rows") as mock_fetch_rows, \
              patch("app.backup_manager.download_attachment") as mock_download:
 
@@ -569,7 +569,7 @@ def test_incrementality_proof(mock_schema):
         att3_bytes = b"C" * (200 * 1024)
 
         with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
-             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
              patch("app.backup_manager.fetch_all_table_rows") as mock_fetch_rows, \
              patch("app.backup_manager.download_attachment") as mock_download:
 
@@ -667,7 +667,7 @@ def test_download_backup_endpoint_streams_materialized(mock_schema):
     from app.main import create_app
     with tempfile.TemporaryDirectory() as tmpdir:
         with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
-             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
              patch("app.backup_manager.fetch_all_table_rows") as mock_fetch_rows, \
              patch("app.backup_manager.download_attachment", return_value=b"streamed_photo_body"):
 
@@ -705,7 +705,7 @@ def test_attachment_rehash_config(mock_schema):
         content_version = [b"version_1_bytes"]
 
         with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
-             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
              patch("app.backup_manager.fetch_all_table_rows") as mock_fetch_rows, \
              patch("app.backup_manager.download_attachment") as mock_dl:
 
@@ -751,7 +751,7 @@ def test_download_endpoint_cleans_up_materialized_tempfile(mock_schema):
 
     with tempfile.TemporaryDirectory() as tmpdir:
         with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
-             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
              patch("app.backup_manager.fetch_all_table_rows") as mock_fetch_rows, \
              patch("app.backup_manager.download_attachment", return_value=b"photo_body"):
 
@@ -821,7 +821,7 @@ def test_two_subsequent_backups_capture_additions_and_removals(mock_schema):
     with tempfile.TemporaryDirectory() as tmpdir:
         common = dict(
             get_backups_dir=patch("app.backup_manager.get_backups_dir", return_value=tmpdir),
-            schema=patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema),
+            schema=patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema),
             fetch=patch("app.backup_manager.fetch_all_table_rows", side_effect=fetch_rows),
             dl=patch("app.backup_manager.download_attachment",
                      side_effect=lambda url, timeout=15: f"body::{url}".encode()),
@@ -896,7 +896,7 @@ def test_two_subsequent_backups_capture_additions_and_removals(mock_schema):
             return m
 
         with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
-             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
              patch("app.backup_manager.create_backup", return_value={"backup_id": "backup_safety_x"}), \
              patch("app.backup_manager.fetch_all_table_rows", side_effect=live_fetch), \
              patch("app.backup_manager.requests.post", side_effect=fake_post), \
@@ -993,7 +993,7 @@ def test_restore_backup_incremental_attachment_restoration(mock_schema):
             return m
 
         with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
-             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
              patch("app.backup_manager.create_backup", return_value={"backup_id": "backup_safety_inc"}), \
              patch("app.backup_manager.fetch_all_table_rows", return_value=[]), \
              patch("requests.post", side_effect=fake_post), \
@@ -1021,13 +1021,10 @@ def test_restore_backup_incremental_attachment_restoration(mock_schema):
         row_patch_calls = [c for c in patch_calls if "/api/database/rows/table/508/777/" in c["url"]]
         assert len(row_patch_calls) == 1
         assert "Image" in row_patch_calls[0]["json"]
+        # The new storage name, with the name people saw kept as visible_name.
         assert row_patch_calls[0]["json"]["Image"] == [{
-            "size": len(blob_bytes),
-            "mime_type": "image/png",
-            "is_image": True,
-            "url": "http://baserow/media/user_files/new_circuit.png",
             "name": "new_circuit.png",
-            "original_name": "circuit.png"
+            "visible_name": "circuit.png"
         }]
 
         # (d) no dangling old URL was written
@@ -1095,7 +1092,7 @@ def test_restore_backup_legacy_attachment_restoration(mock_schema):
             return m
 
         with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
-             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
              patch("app.backup_manager.create_backup", return_value={"backup_id": "backup_safety_leg"}), \
              patch("app.backup_manager.fetch_all_table_rows", return_value=[]), \
              patch("requests.post", side_effect=fake_post), \
@@ -1196,7 +1193,7 @@ def test_restore_backup_link_relations_and_attachments_coexist(mock_schema):
             return m
 
         with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
-             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
              patch("app.backup_manager.create_backup", return_value={"backup_id": "backup_safety_link"}), \
              patch("app.backup_manager.fetch_all_table_rows", return_value=[]), \
              patch("requests.post", side_effect=fake_post), \
@@ -1267,7 +1264,7 @@ def test_restore_backup_missing_blob_warns_and_succeeds(mock_schema, caplog):
             return m
 
         with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
-             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
              patch("app.backup_manager.create_backup", return_value={"backup_id": "backup_safety_miss"}), \
              patch("app.backup_manager.fetch_all_table_rows", return_value=[]), \
              patch("requests.post", side_effect=fake_post), \
@@ -1379,7 +1376,7 @@ def test_restore_backup_upload_500_warns_and_continues(mock_schema, caplog):
             return m
 
         with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
-             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
              patch("app.backup_manager.create_backup", return_value={"backup_id": "backup_safety_500"}), \
              patch("app.backup_manager.fetch_all_table_rows", return_value=[]), \
              patch("requests.post", side_effect=fake_post), \
@@ -1421,7 +1418,7 @@ def test_backup_includes_audit_log_snapshot(mock_schema, isolated_audit_log):
     isolated_audit_log.write_text(_audit_line("c1") + _audit_line("c2") + '{"change_id": "c3", "to')
     with tempfile.TemporaryDirectory() as tmpdir:
         with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
-             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
              patch("app.backup_manager.fetch_all_table_rows", return_value=[{"id": 1, "Name": "x"}]):
             manifest = create_backup(api_url="http://localhost:7070", token="t")
 
@@ -1441,7 +1438,7 @@ def test_backup_includes_audit_log_snapshot(mock_schema, isolated_audit_log):
 def test_backup_without_audit_log(mock_schema, isolated_audit_log):
     with tempfile.TemporaryDirectory() as tmpdir:
         with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
-             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
              patch("app.backup_manager.fetch_all_table_rows", return_value=[]):
             manifest = create_backup(api_url="http://localhost:7070", token="t")
             assert manifest["metrics"]["audit_log_included"] is False
@@ -1454,7 +1451,7 @@ def test_backup_with_audit_log_disabled(mock_schema, monkeypatch):
     monkeypatch.setenv("ERA_AUDIT_LOG", "off")
     with tempfile.TemporaryDirectory() as tmpdir:
         with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
-             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
              patch("app.backup_manager.fetch_all_table_rows", return_value=[]):
             manifest = create_backup(api_url="http://localhost:7070", token="t")
             assert manifest["metrics"]["audit_log_included"] is False
@@ -1465,7 +1462,7 @@ def test_restore_keeps_live_audit_log_and_reports_archived_entries(mock_schema, 
     isolated_audit_log.write_text(live_log)
     with tempfile.TemporaryDirectory() as tmpdir:
         with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
-             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
              patch("app.backup_manager.create_backup", return_value={"backup_id": "safety"}), \
              patch("app.backup_manager.fetch_all_table_rows", return_value=[]), \
              patch("requests.post") as mock_post, \
@@ -1489,7 +1486,7 @@ def test_restore_resolves_links_against_their_target_table(mock_schema):
     """BOM row 5 and Manufacturers row 5 are different rows: a link must map within its target table."""
     with tempfile.TemporaryDirectory() as tmpdir:
         with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
-             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
              patch("app.backup_manager.create_backup", return_value={"backup_id": "safety"}), \
              patch("app.backup_manager.fetch_all_table_rows", return_value=[]), \
              patch("requests.get") as mock_get, \
@@ -1545,11 +1542,11 @@ def test_restore_resolves_links_against_their_target_table(mock_schema):
             assert edge_patches == [{"Item": [2005]}]
 
 
-def test_restore_keeps_multiple_select_ids_and_guards_unreadable_fields(mock_schema):
-    """A multiple-select value looks like a link list; its option ids must be kept, not remapped."""
+def test_restore_sends_multiple_select_by_option_text_and_guards_unreadable_fields(mock_schema):
+    """A multiple-select value looks like a link list: it is sent by option text, not remapped as a link."""
     with tempfile.TemporaryDirectory() as tmpdir:
         with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
-             patch("app.backup_manager.discover_baserow_schema", return_value=mock_schema), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
              patch("app.backup_manager.create_backup", return_value={"backup_id": "safety"}), \
              patch("app.backup_manager.fetch_all_table_rows", return_value=[]), \
              patch("requests.get") as mock_get, \
@@ -1557,7 +1554,7 @@ def test_restore_keeps_multiple_select_ids_and_guards_unreadable_fields(mock_sch
              patch("requests.delete"), \
              patch("requests.patch") as mock_patch:
             mock_get.return_value.status_code = 200
-            mock_get.return_value.json.return_value = [{"name": "Tags", "type": "multiple_select"}]
+            mock_get.return_value.json.return_value = [{"name": "Part Number", "type": "text"}, {"name": "Tags", "type": "multiple_select"}]
             mock_post.return_value.status_code = 200
             mock_post.return_value.json.return_value = {"id": 500}
             mock_patch.return_value.status_code = 200
@@ -1568,7 +1565,8 @@ def test_restore_keeps_multiple_select_ids_and_guards_unreadable_fields(mock_sch
                 ]}))
             result = restore_backup("b_sel", "http://localhost:7070", "t")
             assert result["unresolved_links"] == 0
-            assert mock_patch.call_args_list[0].kwargs["json"] == {"Tags": [31]}
+            assert mock_post.call_args_list[0].kwargs["json"] == {"Part Number": "10-00001", "Tags": ["ROHS"]}
+            assert mock_patch.call_args_list == []
 
             # If the field list cannot be read, an id is only mapped when it is unambiguous.
             mock_get.return_value.status_code = 500
@@ -1576,3 +1574,205 @@ def test_restore_keeps_multiple_select_ids_and_guards_unreadable_fields(mock_sch
             result = restore_backup("b_sel", "http://localhost:7070", "t")
             assert result["unresolved_links"] == 1
             assert mock_patch.call_args_list == []
+
+
+# ------------------------------------------------------------------ closer look (Dec 2026)
+
+def test_resolve_backup_tables_uses_configured_ids_without_network(monkeypatch):
+    from app.backup_manager import resolve_backup_tables
+    monkeypatch.setenv("BASEROW_TABLE_BOM", "9001")
+    monkeypatch.delenv("BASEROW_TABLE_ASSEMBLY", raising=False)
+    with patch("requests.get", side_effect=AssertionError("no network")), \
+         patch("requests.post", side_effect=AssertionError("no login")):
+        tables = resolve_backup_tables()["tables"]
+    assert tables["BOM"] == {"id": "9001", "env_var": "BASEROW_TABLE_BOM"}
+    assert tables["Assembly"]["id"] == "701"  # built-in default
+    assert len(tables) == 10
+    assert "Approved Manufacturers" in tables
+
+
+def test_create_backup_never_logs_in_as_admin(mock_schema, monkeypatch):
+    monkeypatch.setenv("BASEROW_ADMIN_EMAIL", "someone@example.com")
+    monkeypatch.setenv("BASEROW_ADMIN_PASSWORD", "pw")
+    with tempfile.TemporaryDirectory() as tmpdir:
+        with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
+             patch("app.backup_manager.fetch_all_table_rows", return_value=[]), \
+             patch("requests.post", side_effect=AssertionError("no admin login")), \
+             patch("requests.get", side_effect=AssertionError("no discovery")):
+            manifest = create_backup(api_url="http://localhost:7070", token="t")
+    assert manifest["complete"] is True
+    assert manifest["errors"] == []
+
+
+def test_backup_marks_itself_incomplete_when_a_table_fails(mock_schema):
+    def rows(api_url, headers, table_id):
+        if table_id == "701":
+            raise RuntimeError("Baserow timed out")
+        if table_id == "508":
+            return [{"id": 1, "Image": [{"url": "http://img/gone.pdf", "name": "gone.pdf"}]}]
+        return []
+    with tempfile.TemporaryDirectory() as tmpdir:
+        with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
+             patch("app.backup_manager.fetch_all_table_rows", side_effect=rows), \
+             patch("app.backup_manager.download_attachment", side_effect=RuntimeError("404")):
+            manifest = create_backup(api_url="http://localhost:7070", token="t", backup_type="daily")
+            listed = list_backups()[0]
+    assert manifest["complete"] is False
+    assert {"table": "Assembly", "error": "Baserow timed out"} in manifest["errors"]
+    assert any(e.get("attachment") == "gone.pdf" for e in manifest["errors"])
+    assert listed["complete"] is False
+
+
+def test_missing_attachment_alone_keeps_backup_complete(mock_schema):
+    def rows(api_url, headers, table_id):
+        return [{"id": 1, "Image": [{"url": "http://img/gone.pdf", "name": "gone.pdf"}]}] if table_id == "508" else []
+    with tempfile.TemporaryDirectory() as tmpdir:
+        with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
+             patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
+             patch("app.backup_manager.fetch_all_table_rows", side_effect=rows), \
+             patch("app.backup_manager.download_attachment", side_effect=RuntimeError("404")):
+            manifest = create_backup(api_url="http://localhost:7070", token="t")
+    assert manifest["complete"] is True
+    assert len(manifest["errors"]) == 1
+
+
+def _restore_env(tmpdir, mock_schema, safety):
+    return [
+        patch("app.backup_manager.get_backups_dir", return_value=tmpdir),
+        patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema),
+        patch("app.backup_manager.create_backup", return_value=safety),
+        patch("app.backup_manager.fetch_all_table_rows", return_value=[{"id": 1}]),
+    ]
+
+
+def test_restore_leaves_tables_the_backup_failed_to_read(mock_schema):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        p = _restore_env(tmpdir, mock_schema, {"backup_id": "safety", "complete": True})
+        with p[0], p[1], p[2], p[3], \
+             patch("requests.get") as mock_get, \
+             patch("requests.post") as mock_post, \
+             patch("requests.delete") as mock_del, \
+             patch("requests.patch"):
+            mock_get.return_value.status_code = 200
+            mock_get.return_value.json.return_value = []
+            mock_post.return_value.status_code = 200
+            mock_post.return_value.json.return_value = {"id": 50}
+            with zipfile.ZipFile(os.path.join(tmpdir, "b_part.zip"), "w") as zf:
+                zf.writestr("manifest.json", json.dumps({"backup_id": "b_part", "complete": False}))
+                zf.writestr("tables/BOM.json", json.dumps({"rows": [{"id": 1, "Part Number": "10-00001"}]}))
+                zf.writestr("tables/Assembly.json", json.dumps({"error": "Baserow timed out", "rows": []}))
+            result = restore_backup("b_part", "http://localhost:7070", "t")
+    assert "Assembly" in result["skipped_tables"]
+    assert "Assembly" not in result["restored_counts"]
+    deleted_urls = [c.args[0] for c in mock_del.call_args_list]
+    assert any("/table/508/" in u for u in deleted_urls)
+    assert not any("/table/701/" in u for u in deleted_urls)
+
+
+def test_restore_is_cancelled_when_the_safety_backup_is_incomplete(mock_schema):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        safety = {"backup_id": "safety", "complete": False, "errors": [{"table": "BOM", "error": "down"}]}
+        p = _restore_env(tmpdir, mock_schema, safety)
+        with p[0], p[1], p[2], p[3], \
+             patch("requests.post") as mock_post, \
+             patch("requests.delete") as mock_del:
+            with zipfile.ZipFile(os.path.join(tmpdir, "b_ok.zip"), "w") as zf:
+                zf.writestr("manifest.json", json.dumps({"backup_id": "b_ok"}))
+                zf.writestr("tables/BOM.json", json.dumps({"rows": [{"id": 1}]}))
+            with pytest.raises(RuntimeError, match="safety backup"):
+                restore_backup("b_ok", "http://localhost:7070", "t")
+    mock_del.assert_not_called()
+    mock_post.assert_not_called()
+
+
+def test_retention_never_prunes_manual_backups():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        old = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=60))
+        while old.weekday() == 3:
+            old -= datetime.timedelta(days=1)
+        for kind in ("manual", "daily", "milestone_pre_qi001", "safety_pre_qi001", "safety_pre_restore"):
+            with zipfile.ZipFile(os.path.join(tmpdir, f"backup_old_{kind}.zip"), "w") as zf:
+                zf.writestr("manifest.json", json.dumps({
+                    "backup_id": f"backup_old_{kind}", "timestamp": old.isoformat(),
+                    "backup_type": kind, "is_thursday": False}))
+        with patch("app.backup_manager.load_backup_config", return_value={"retention_daily_days": 14, "retention_thursday_weeks": 52}):
+            pruned = apply_retention_policy(tmpdir)
+        assert sorted(p["filename"] for p in pruned) == ["backup_old_daily.zip", "backup_old_safety_pre_restore.zip"]
+        for kept in ("manual", "milestone_pre_qi001", "safety_pre_qi001"):
+            assert os.path.exists(os.path.join(tmpdir, f"backup_old_{kept}.zip"))
+
+
+def _evening():
+    return datetime.datetime(2026, 12, 9, 21, 0).astimezone()
+
+
+def test_scheduler_ignores_a_manual_backup_taken_the_same_day():
+    from app.backup_manager import BackupSchedulerDaemon
+    daemon = BackupSchedulerDaemon()
+    today = _evening().strftime("%Y-%m-%d")
+    with patch("app.backup_manager.load_backup_config", return_value={}), \
+         patch("app.backup_manager.list_backups", return_value=[{"timestamp": f"{today}T09:00:00", "backup_type": "manual"}]), \
+         patch("app.backup_manager.create_backup") as mock_create, \
+         patch("app.backup_manager.apply_retention_policy"):
+        assert daemon.run_once(_evening()) is True
+    mock_create.assert_called_once()
+
+
+def test_scheduler_skips_when_todays_daily_backup_is_complete():
+    from app.backup_manager import BackupSchedulerDaemon
+    daemon = BackupSchedulerDaemon()
+    today = _evening().strftime("%Y-%m-%d")
+    with patch("app.backup_manager.load_backup_config", return_value={}), \
+         patch("app.backup_manager.list_backups", return_value=[{"timestamp": f"{today}T20:00:00", "backup_type": "daily"}]), \
+         patch("app.backup_manager.create_backup") as mock_create:
+        assert daemon.run_once(_evening()) is False
+    mock_create.assert_not_called()
+
+
+def test_scheduler_retries_an_incomplete_daily_backup_after_an_hour():
+    from app.backup_manager import BackupSchedulerDaemon
+    daemon = BackupSchedulerDaemon()
+    today = _evening().strftime("%Y-%m-%d")
+    incomplete = [{"timestamp": f"{today}T20:00:00", "backup_type": "daily", "complete": False}]
+    with patch("app.backup_manager.load_backup_config", return_value={}), \
+         patch("app.backup_manager.list_backups", return_value=incomplete), \
+         patch("app.backup_manager.create_backup") as mock_create, \
+         patch("app.backup_manager.apply_retention_policy"), \
+         patch("app.backup_manager.time.monotonic", side_effect=[1000.0, 1300.0, 4700.0, 4700.0]):
+        assert daemon.run_once(_evening()) is True    # first attempt
+        assert daemon.run_once(_evening()) is False   # 5 minutes later: waits
+        assert daemon.run_once(_evening()) is True    # an hour later: retries
+    assert mock_create.call_count == 2
+
+
+def test_unconfigured_optional_table_is_skipped_without_marking_incomplete(monkeypatch):
+    monkeypatch.delenv("BASEROW_TABLE_APPROVED_MANUFACTURERS", raising=False)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
+             patch("app.backup_manager.fetch_all_table_rows", return_value=[]):
+            manifest = create_backup(api_url="http://localhost:7070", token="t")
+    assert manifest["complete"] is True
+    assert "Approved Manufacturers" not in manifest["metrics"]["table_row_counts"]
+
+
+
+def test_split_row_for_restore_by_field_type():
+    from app.backup_manager import split_row_for_restore
+    row = {
+        "id": 7, "order": "1.0", "Part Number": "40-00001",
+        "System": {"id": 3, "value": "Laser", "color": "blue"},
+        "Tags": [{"id": 1, "value": "ROHS", "color": "red"}],
+        "Category": "Electrical COTS", "Auto": 12, "UUID": "abc",
+        "Manufacturer": [{"id": 5, "value": "Acme"}],
+        "Datasheet": [{"url": "http://f/a.pdf", "name": "a.pdf", "visible_name": "a.pdf"}],
+        "Empty files": [], "Empty select": None, "Old column": {"id": 2, "value": "Gone"},
+    }
+    types = {"Part Number": "text", "System": "single_select", "Tags": "multiple_select",
+             "Category": "formula", "Auto": "autonumber", "UUID": "uuid", "Manufacturer": "link_row",
+             "Datasheet": "file", "Empty files": "file", "Empty select": "single_select"}
+    plain, links, files = split_row_for_restore(row, types)
+    assert plain == {"Part Number": "40-00001", "System": "Laser", "Tags": ["ROHS"],
+                     "Empty select": None, "Old column": "Gone"}
+    assert links == {"Manufacturer": [{"id": 5, "value": "Acme"}]}
+    assert list(files) == ["Datasheet"]

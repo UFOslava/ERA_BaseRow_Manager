@@ -36,6 +36,21 @@ ERA_SCHEMA_DEFINITIONS = {
             {"name": "Blackbox", "type": "boolean"},
             {"name": "Purchase Kit", "type": "boolean", "aliases": ["Kit", "PurchaseKit", "Purchase kit"]},
             {"name": "Search helper", "type": "formula", "aliases": ["Search Helper"]},
+            # QI-001 revision record and disposition fields
+            {"name": "Disposition", "type": "single_select",
+             "select_options": ["Use up", "Rework", "Scrap", "Return to supplier", "Hold"]},
+            {"name": "Change reference", "type": "text", "aliases": ["Change Reference", "Change ref", "ECO"]},
+            {"name": "Released by", "type": "text", "aliases": ["Released By"]},
+            {"name": "Released date", "type": "date", "aliases": ["Released Date", "Release date"]},
+            {"name": "Software version", "type": "text", "aliases": ["Software Version", "SW version"]},
+            # QI-001 revision assessment record (JSON, written by the revision dialog / create_item_revision)
+            {"name": "Revision Assessment", "type": "long_text", "aliases": ["Revision assessment", "revision_assessment"]},
+            # QI-001 traceability flags
+            {"name": "Serialized", "type": "boolean"},
+            {"name": "Patient contacting", "type": "boolean", "aliases": ["Patient Contacting", "Patient-contacting"]},
+            {"name": "Critical component", "type": "boolean", "aliases": ["Critical Component"]},
+            {"name": "Critical component list item no.", "type": "text",
+             "aliases": ["Critical component list item no", "Critical component list item", "CCLI"]},
         ]
     },
     "Assembly": {
@@ -132,6 +147,22 @@ ERA_SCHEMA_DEFINITIONS = {
             {"name": "URL", "type": "url", "aliases": ["Website", "Site", "Link"]}
         ]
     },
+    "Approved Manufacturers": {
+        "env_var": "BASEROW_TABLE_APPROVED_MANUFACTURERS",
+        "aliases": ["Approved Manufacturers", "Item Manufacturers", "Approved Parts"],
+        "default_id": "",
+        "primary_field": {"name": "Name", "type": "text"},
+        "fields": [
+            {"name": "Item", "type": "link_row", "link_table": "BOM"},
+            {"name": "Manufacturer", "type": "link_row", "link_table": "Manufacturers"},
+            {"name": "MPN", "type": "text", "aliases": ["Manufacturer PN", "Manufacturer Part Number"]},
+            {"name": "Suppliers", "type": "link_row", "link_table": "Suppliers"},
+            {"name": "Status", "type": "single_select",
+             "select_options": ["Approved", "Alternate", "Not approved"]},
+            {"name": "Evaluation reference", "type": "text"},
+            {"name": "Source URL", "type": "url"},
+        ]
+    },
     "Contacts": {
         "env_var": "BASEROW_TABLE_CONTACTS",
         "aliases": ["Contacts", "Vendor Contacts", "Supplier Contacts"],
@@ -161,13 +192,22 @@ DEFAULT_PN_CATEGORIES = [
     {"Prefix": "99", "Name": "Prototype", "Color": "#f97316"},
 ]
 
+# QI-001 D-08 canonical item lifecycle states (see app/qi_rules.py).
 DEFAULT_STATES = [
-    {"Name": "Production Use", "Color": "#00FF00"},
-    {"Name": "Engineering Use", "Color": "hsl(210, 75%, 50%)"},
-    {"Name": "Unknown", "Color": "hsl(0, 0%, 60%)"},
-    {"Name": "Finish Stock (Use Up)", "Color": "hsl(38, 95%, 50%)"},
-    {"Name": "EOL", "Color": "hsl(25, 75%, 45%)"},
-    {"Name": "Do Not Use (Discard)", "Color": "hsl(355, 80%, 50%)"},
+    {"Name": "Development", "Color": "hsl(210, 75%, 50%)"},  # current revision, design not released
+    {"Name": "Released", "Color": "hsl(130, 65%, 40%)"},     # approved for production and sale
+    {"Name": "Superseded", "Color": "hsl(38, 95%, 50%)"},    # replaced by a newer revision of the same PN
+    {"Name": "EOL", "Color": "hsl(25, 75%, 45%)"},           # phase-out without a successor
+    {"Name": "Obsolete", "Color": "hsl(0, 0%, 55%)"},        # no use, no stock; history only
+]
+
+# QI-001 D-09 disposition options of the BOM 'Disposition' single-select field.
+DISPOSITION_SELECT_OPTIONS = [
+    {"value": "Use up", "color": "light-green"},
+    {"value": "Rework", "color": "light-blue"},
+    {"value": "Scrap", "color": "light-red"},
+    {"value": "Return to supplier", "color": "light-orange"},
+    {"value": "Hold", "color": "light-gray"},
 ]
 
 DEFAULT_QUICK_ACTION_TEMPLATES = [
@@ -317,7 +357,7 @@ def mask_token(token: str) -> str:
 
 
 def mask_email(email: str) -> str:
-    """Masks an email showing first char of user and domain, e.g. U•••••••@hotmail.com."""
+    """Masks an email showing first char of user and domain, e.g. a•••••••@example.com."""
     if not email or not str(email).strip():
         return ""
     e = str(email).strip()

@@ -349,17 +349,66 @@ def test_recategorize_item_error(mock_baserow_client):
         assert response.status_code == 500
         assert "error" in response.json
 
+_GREEN = {
+    "change_description": "Thicker wall",
+    "answers": {k: "no" for k in ("mpn", "q1", "q2", "q3", "q4", "q5", "q6", "q7", "coexist")},
+    "confirmed_by_user": True,
+}
+
+
+def _revision_client(mock_baserow_client):
+    mock_instance = mock_baserow_client.return_value
+    mock_instance.get_item.return_value = {
+        "id": 10, "Part Number": "30-00127", "Revision": "A", "State": [{"value": "Development"}]}
+    mock_instance.get_items.return_value = []
+    mock_instance._get_all_rows.return_value = []
+    mock_instance.add_revision.return_value = {"id": 11, "Part Number": "30-00127", "Revision": "B"}
+    return mock_instance
+
+
 @patch('app.main.BaserowClient')
 def test_add_item_revision_success(mock_baserow_client):
-    mock_instance = mock_baserow_client.return_value
-    mock_instance.add_revision.return_value = {"id": 11, "Part Number": "40-00127", "Revision": "B"}
-
+    mock_instance = _revision_client(mock_baserow_client)
     app = create_app()
     with app.test_client() as test_client:
-        response = test_client.post('/api/bom/items/10/revision')
-        assert response.status_code == 200
-        assert response.json == {"id": 11, "Part Number": "40-00127", "Revision": "B"}
-        mock_instance.add_revision.assert_called_once_with(10)
+        response = test_client.post('/api/bom/items/10/revision', json={
+            "old_disposition": "Use up", "change_reference": "ECO-012", "assessment": _GREEN})
+        assert response.status_code == 200, response.json
+        assert response.json["Revision"] == "B"
+        assert response.json["assessment"]["result"] == "green"
+        mock_instance.add_revision.assert_called_once_with(
+            10, old_disposition="Use up", change_reference="ECO-012")
+        stored = mock_instance.update_item.call_args[0]
+        assert stored[0] == 11 and '"result": "green"' in stored[1]["Revision Assessment"]
+        assert '"via": "ui"' in stored[1]["Revision Assessment"]
+
+
+@patch('app.main.BaserowClient')
+def test_add_item_revision_without_assessment_returns_questions(mock_baserow_client):
+    mock_instance = _revision_client(mock_baserow_client)
+    app = create_app()
+    with app.test_client() as test_client:
+        response = test_client.post('/api/bom/items/10/revision', json={"old_disposition": "Use up"})
+        assert response.status_code == 400
+        assert response.json["assessment_required"] is True
+        assert [q["id"] for q in response.json["questions"]][0] == "q1"
+        mock_instance.add_revision.assert_not_called()
+        questions = test_client.get('/api/bom/items/10/revision-assessment')
+        assert questions.status_code == 200 and questions.json["item"]["category_prefix"] == "30"
+
+
+@patch('app.main.BaserowClient')
+def test_add_item_revision_rejects_an_invalid_assessment(mock_baserow_client):
+    mock_instance = _revision_client(mock_baserow_client)
+    app = create_app()
+    with app.test_client() as test_client:
+        response = test_client.post('/api/bom/items/10/revision', json={
+            "old_disposition": "Use up", "change_reference": "ECO-012",
+            "assessment": {**_GREEN, "confirmed_by_user": False}})
+        assert response.status_code == 400
+        assert "confirmed_by_user" in response.json["error"]
+        mock_instance.add_revision.assert_not_called()
+
 
 @patch('app.main.BaserowClient')
 def test_get_top_level_items_api(mock_baserow_client):

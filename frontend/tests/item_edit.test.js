@@ -13,6 +13,7 @@ vi.mock('../src/api.js', () => {
     uploadDatasheet: vi.fn(),
     fetchFlatItems: vi.fn().mockResolvedValue([]),
     addItemRevision: vi.fn(),
+    fetchRevisionQuestionnaire: vi.fn(),
     duplicateItem: vi.fn(),
     fetchStates: vi.fn().mockResolvedValue({}),
     fetchTopLevelItems: vi.fn().mockResolvedValue({ total: 0, items: [] }),
@@ -512,26 +513,101 @@ describe('Item Edit Page Functionality', () => {
       expect(container.children[6].classList.contains('disabled')).toBe(false);
     });
 
-    it('calls addItemRevision and navigates to new item when + Add is clicked', async () => {
-      const { addItemRevision } = await import('../src/api.js');
-      addItemRevision.mockResolvedValueOnce({ id: 99, 'Part Number': '40-00000', 'Revision': 'B' });
+    const QUESTIONNAIRE = {
+      assessment_required: true,
+      item: { id: 2, full_pn: '30-00000 Rev.A', category_prefix: '30', lifecycle_state: 'Released', patient_contacting: false },
+      questions: ['q1', 'q2', 'q3', 'q4', 'q5', 'q6', 'q7'].map(id => ({ id, text: `Question ${id}`, prefill: null })),
+      where_used: { parents: ['55-00001 Rev.A'], top_products: ['80-00000 Rev.A'], wi_steps: 1 },
+      enforcement: 'released_only'
+    };
+    const answerAll = (value, overrides = {}) => {
+      QUESTIONNAIRE.questions.forEach(q => {
+        const v = overrides[q.id] || value;
+        const radio = document.querySelector(`input[name="rev-${q.id}"][value="${v}"]`);
+        radio.checked = true;
+        radio.dispatchEvent(new Event('change'));
+      });
+    };
+    const fill = () => {
+      document.getElementById('add-revision-description').value = 'Thicker wall';
+      document.getElementById('add-revision-change-ref').value = 'ECO-012 2026-12-09';
+      const sel = document.getElementById('add-revision-disposition');
+      sel.value = 'Use up';
+      sel.dispatchEvent(new Event('change'));
+    };
+
+    it('runs the QI-001 assessment before creating a revision', async () => {
+      const api = await import('../src/api.js');
+      api.addItemRevision.mockClear();
+      api.fetchRevisionQuestionnaire.mockResolvedValueOnce(QUESTIONNAIRE);
+      api.addItemRevision.mockResolvedValueOnce({ id: 99, 'Part Number': '30-00000', 'Revision': 'B' });
       const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
 
-      mainModule.allItems.push({ id: 2, 'Part Number': '40-00000', 'Revision': 'A' });
-      mainModule.renderRevisionTags({ id: 2, 'Part Number': '40-00000' });
-
-      const container = document.getElementById('revision-tags-container');
-      const addBtn = container.querySelector('.revision-tag:last-child');
+      mainModule.renderRevisionTags({ id: 2, 'Part Number': '30-00000', 'Revision': 'A' });
+      const addBtn = document.getElementById('revision-tags-container').querySelector('.revision-tag:last-child');
       expect(addBtn.textContent).toBe('+ Add');
-
       addBtn.click();
+      await new Promise(resolve => setTimeout(resolve, 0));
 
-      // Wait for async handler
+      expect(document.getElementById('add-revision-modal').style.display).toBe('flex');
+      expect(document.getElementById('add-revision-summary').textContent).toContain('30-00000 Rev.A');
+
+      // Nothing is written until everything is answered and confirmed.
+      document.getElementById('btn-confirm-add-revision').click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(api.addItemRevision).not.toHaveBeenCalled();
+
+      fill();
+      answerAll('no');
+      expect(document.getElementById('add-revision-result').textContent).toContain('New revision is correct');
+      document.getElementById('btn-confirm-add-revision').click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(api.addItemRevision).not.toHaveBeenCalled();
+      expect(document.getElementById('add-revision-error').textContent).toContain('I have checked');
+
+      document.getElementById('add-revision-confirm').checked = true;
+      document.getElementById('btn-confirm-add-revision').click();
       await new Promise(resolve => setTimeout(resolve, 50));
 
-      expect(addItemRevision).toHaveBeenCalledWith(2);
+      expect(api.addItemRevision).toHaveBeenCalledWith(2, {
+        oldDisposition: 'Use up',
+        changeReference: 'ECO-012 2026-12-09',
+        assessment: {
+          change_description: 'Thicker wall',
+          answers: { q1: 'no', q2: 'no', q3: 'no', q4: 'no', q5: 'no', q6: 'no', q7: 'no' },
+          override: null,
+          confirmed_by_user: true
+        }
+      });
       expect(window.location.hash).toBe('#/item/99');
       confirmSpy.mockRestore();
+    });
+
+    it('asks for a justification when going against a red result', async () => {
+      const api = await import('../src/api.js');
+      api.addItemRevision.mockClear();
+      api.fetchRevisionQuestionnaire.mockResolvedValueOnce(QUESTIONNAIRE);
+      api.addItemRevision.mockRejectedValueOnce(new Error('server said no'));
+
+      mainModule.renderRevisionTags({ id: 2, 'Part Number': '30-00000', 'Revision': 'A' });
+      document.getElementById('revision-tags-container').querySelector('.revision-tag:last-child').click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      fill();
+      answerAll('no', { q2: 'yes' });
+      expect(document.getElementById('add-revision-result').textContent).toContain('New PN required');
+      expect(document.getElementById('add-revision-override-wrap').style.display).toBe('block');
+      document.getElementById('add-revision-confirm').checked = true;
+      document.getElementById('btn-confirm-add-revision').click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(api.addItemRevision).not.toHaveBeenCalled();
+
+      document.getElementById('add-revision-override').value = 'Accepted by the ECO board';
+      document.getElementById('btn-confirm-add-revision').click();
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(api.addItemRevision.mock.calls[0][1].assessment.override).toBe('Accepted by the ECO board');
+      const err = document.getElementById('add-revision-error');
+      expect(err.textContent).toContain('server said no');
+      expect(document.getElementById('add-revision-modal').style.display).toBe('flex');
     });
   });
 
