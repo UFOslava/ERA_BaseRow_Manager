@@ -128,15 +128,15 @@
       "id": 209
     },
     "30-00057 Rev.A": {
-      "state": "Obsolete",
+      "state": "Development",
       "disposition": "",
-      "why": "legacy EOL, no longer used (review v3)",
+      "why": "V1 hose holder, still in the 80-00000 WI; V2 is to be added as Rev.B after go-live, which supersedes Rev.A and re-points the WI (Slava 2026-12-11)",
       "id": 363
     },
     "30-00058 Rev.A": {
-      "state": "Obsolete",
+      "state": "Development",
       "disposition": "",
-      "why": "legacy EOL, no longer used (review v3)",
+      "why": "V1 hose holder, still in the 80-00000 WI; V2 is to be added as Rev.B after go-live, which supersedes Rev.A and re-points the WI (Slava 2026-12-11)",
       "id": 364
     },
     "30-00059 Rev.A": {
