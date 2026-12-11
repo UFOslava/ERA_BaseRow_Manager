@@ -571,12 +571,18 @@ def prune_orphan_blobs(backups_path: str = None) -> list:
     return pruned_paths
 
 
+# Only backups the tool takes by itself are pruned. Any other type (manual, milestone_*,
+# safety_pre_<migration>, ...) is a deliberate snapshot and stays until a person deletes it.
+AUTO_PRUNED_BACKUP_TYPES = {"daily", "safety_pre_restore"}
+
+
 def apply_retention_policy(backups_path: str = None) -> list:
     """
     Applies retention pruning:
     - Retains Thursday backups for 52 weeks (364 days).
     - Retains all other consecutive daily backups for 14 days.
-    - Never prunes manual backups (milestones); a person deletes those.
+    - Prunes only automatic backups (daily, safety_pre_restore); manual and milestone
+      backups stay until a person deletes them.
     - Prunes unreferenced orphan blobs from the blob store.
     Returns list of pruned filenames.
     """
@@ -598,8 +604,9 @@ def apply_retention_policy(backups_path: str = None) -> list:
         ts_str = manifest.get("timestamp")
         if not ts_str:
             continue
-        if manifest.get("backup_type") == "manual":
-            continue  # manual backups are milestones (e.g. before a migration): only a person deletes them
+        # A manifest without a type predates typed backups and keeps the old rule (pruned).
+        if manifest.get("backup_type", "daily") not in AUTO_PRUNED_BACKUP_TYPES:
+            continue  # manual and milestone backups (e.g. before a migration): only a person deletes them
         
         try:
             created_at = datetime.datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
@@ -671,6 +678,64 @@ def fetch_link_targets(api_url: str, auth_headers: dict, table_id, table_names_b
     except Exception as e:
         logger.warning(f"Could not read fields of table {table_id}: {e}")
         return None
+
+
+# Field types Baserow computes or sets itself; sending them back on row create fails or is ignored.
+READ_ONLY_FIELD_TYPES = {
+    "formula", "lookup", "count", "rollup", "autonumber", "uuid", "created_on", "last_modified",
+    "created_by", "last_modified_by", "password",
+}
+
+
+def fetch_field_types(api_url: str, auth_headers: dict, table_id) -> dict:
+    """{field_name: field_type} of a live table, or None when the field list cannot be read."""
+    try:
+        resp = requests.get(f"{api_url}/api/database/fields/table/{table_id}/", headers=auth_headers, timeout=10)
+        if resp.status_code != 200:
+            return None
+        return {f.get("name"): f.get("type") for f in resp.json() if isinstance(f, dict)}
+    except Exception:
+        return None
+
+
+def split_row_for_restore(row: dict, field_types: dict = None):
+    """
+    Splits an archived row into (plain values, link fields, attachment fields) for restore.
+    With the live field types known, select values are sent by their option text (option ids
+    differ between Baserow instances and a select dict is rejected), multiple selects as a list
+    of option texts, and read-only fields are dropped. Unknown columns fall back to the shape
+    of the value.
+    """
+    plain, links, files = {}, {}, {}
+    field_types = field_types or {}
+    for col, val in row.items():
+        if col in ("id", "order", "Full PN", "Search helper", "Search Helper"):
+            continue  # Read-only / auto-calculated
+        ftype = field_types.get(col)
+        if ftype in READ_ONLY_FIELD_TYPES:
+            continue
+        if ftype == "single_select":
+            plain[col] = val.get("value") if isinstance(val, dict) else val
+        elif ftype == "multiple_select":
+            plain[col] = [o.get("value") if isinstance(o, dict) else o for o in (val or [])]
+        elif ftype == "link_row":
+            if val:
+                links[col] = val
+        elif ftype == "file":
+            if val and is_attachment_field(val):
+                files[col] = val
+        elif ftype is not None:
+            plain[col] = val
+        # Unknown column: decide by the shape of the value.
+        elif isinstance(val, list) and val and isinstance(val[0], dict) and "id" in val[0] and "value" in val[0]:
+            links[col] = val
+        elif is_attachment_field(val):
+            files[col] = val
+        elif isinstance(val, dict) and "id" in val and "value" in val:
+            plain[col] = val.get("value")
+        else:
+            plain[col] = val
+    return plain, links, files
 
 
 def restore_backup(backup_id: str, api_url: str = None, token: str = None) -> dict:
@@ -806,23 +871,10 @@ def restore_backup(backup_id: str, api_url: str = None, token: str = None) -> di
                 logger.warning(f"Error clearing rows in live table '{tname}': {e}")
 
             # Insert rows from backup
+            field_types = fetch_field_types(api_url, headers, live_table_id)
             for row in rows:
                 old_id = row.get("id")
-                cleaned_row = {}
-                second_pass_row = {}
-                attachment_fields_row = {}
-
-                for col, val in row.items():
-                    if col in ("id", "order", "Full PN", "Search helper", "Search Helper"):
-                        continue # Read-only / auto-calculated
-                    
-                    # Check if value is a linked relation list
-                    if isinstance(val, list) and val and isinstance(val[0], dict) and "id" in val[0] and "value" in val[0]:
-                        second_pass_row[col] = val
-                    elif is_attachment_field(val):
-                        attachment_fields_row[col] = val
-                    else:
-                        cleaned_row[col] = val
+                cleaned_row, second_pass_row, attachment_fields_row = split_row_for_restore(row, field_types)
 
                 try:
                     create_resp = requests.post(
@@ -981,7 +1033,12 @@ def restore_backup(backup_id: str, api_url: str = None, token: str = None) -> di
                         )
                         if upload_resp.status_code in (200, 201):
                             file_obj = upload_resp.json()
-                            uploaded_files.append(file_obj)
+                            # Keep the name people see (e.g. "Datasheet.pdf"); without it Baserow
+                            # shows the new storage name of the uploaded copy.
+                            uploaded_files.append({
+                                "name": file_obj.get("name"),
+                                "visible_name": f_item.get("visible_name") or file_obj.get("original_name") or upload_name,
+                            })
                         else:
                             logger.warning(f"Upload failed for {upload_name} in table '{tname}': {upload_resp.status_code} {upload_resp.text}")
                     except Exception as e:

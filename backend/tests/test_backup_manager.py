@@ -1021,13 +1021,10 @@ def test_restore_backup_incremental_attachment_restoration(mock_schema):
         row_patch_calls = [c for c in patch_calls if "/api/database/rows/table/508/777/" in c["url"]]
         assert len(row_patch_calls) == 1
         assert "Image" in row_patch_calls[0]["json"]
+        # The new storage name, with the name people saw kept as visible_name.
         assert row_patch_calls[0]["json"]["Image"] == [{
-            "size": len(blob_bytes),
-            "mime_type": "image/png",
-            "is_image": True,
-            "url": "http://baserow/media/user_files/new_circuit.png",
             "name": "new_circuit.png",
-            "original_name": "circuit.png"
+            "visible_name": "circuit.png"
         }]
 
         # (d) no dangling old URL was written
@@ -1545,8 +1542,8 @@ def test_restore_resolves_links_against_their_target_table(mock_schema):
             assert edge_patches == [{"Item": [2005]}]
 
 
-def test_restore_keeps_multiple_select_ids_and_guards_unreadable_fields(mock_schema):
-    """A multiple-select value looks like a link list; its option ids must be kept, not remapped."""
+def test_restore_sends_multiple_select_by_option_text_and_guards_unreadable_fields(mock_schema):
+    """A multiple-select value looks like a link list: it is sent by option text, not remapped as a link."""
     with tempfile.TemporaryDirectory() as tmpdir:
         with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
              patch("app.backup_manager.resolve_backup_tables", return_value=mock_schema), \
@@ -1557,7 +1554,7 @@ def test_restore_keeps_multiple_select_ids_and_guards_unreadable_fields(mock_sch
              patch("requests.delete"), \
              patch("requests.patch") as mock_patch:
             mock_get.return_value.status_code = 200
-            mock_get.return_value.json.return_value = [{"name": "Tags", "type": "multiple_select"}]
+            mock_get.return_value.json.return_value = [{"name": "Part Number", "type": "text"}, {"name": "Tags", "type": "multiple_select"}]
             mock_post.return_value.status_code = 200
             mock_post.return_value.json.return_value = {"id": 500}
             mock_patch.return_value.status_code = 200
@@ -1568,7 +1565,8 @@ def test_restore_keeps_multiple_select_ids_and_guards_unreadable_fields(mock_sch
                 ]}))
             result = restore_backup("b_sel", "http://localhost:7070", "t")
             assert result["unresolved_links"] == 0
-            assert mock_patch.call_args_list[0].kwargs["json"] == {"Tags": [31]}
+            assert mock_post.call_args_list[0].kwargs["json"] == {"Part Number": "10-00001", "Tags": ["ROHS"]}
+            assert mock_patch.call_args_list == []
 
             # If the field list cannot be read, an id is only mapped when it is unambiguous.
             mock_get.return_value.status_code = 500
@@ -1693,15 +1691,16 @@ def test_retention_never_prunes_manual_backups():
         old = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=60))
         while old.weekday() == 3:
             old -= datetime.timedelta(days=1)
-        for kind in ("manual", "daily"):
+        for kind in ("manual", "daily", "milestone_pre_qi001", "safety_pre_qi001", "safety_pre_restore"):
             with zipfile.ZipFile(os.path.join(tmpdir, f"backup_old_{kind}.zip"), "w") as zf:
                 zf.writestr("manifest.json", json.dumps({
                     "backup_id": f"backup_old_{kind}", "timestamp": old.isoformat(),
                     "backup_type": kind, "is_thursday": False}))
         with patch("app.backup_manager.load_backup_config", return_value={"retention_daily_days": 14, "retention_thursday_weeks": 52}):
             pruned = apply_retention_policy(tmpdir)
-        assert [p["filename"] for p in pruned] == ["backup_old_daily.zip"]
-        assert os.path.exists(os.path.join(tmpdir, "backup_old_manual.zip"))
+        assert sorted(p["filename"] for p in pruned) == ["backup_old_daily.zip", "backup_old_safety_pre_restore.zip"]
+        for kept in ("manual", "milestone_pre_qi001", "safety_pre_qi001"):
+            assert os.path.exists(os.path.join(tmpdir, f"backup_old_{kept}.zip"))
 
 
 def _evening():
@@ -1755,3 +1754,25 @@ def test_unconfigured_optional_table_is_skipped_without_marking_incomplete(monke
             manifest = create_backup(api_url="http://localhost:7070", token="t")
     assert manifest["complete"] is True
     assert "Approved Manufacturers" not in manifest["metrics"]["table_row_counts"]
+
+
+
+def test_split_row_for_restore_by_field_type():
+    from app.backup_manager import split_row_for_restore
+    row = {
+        "id": 7, "order": "1.0", "Part Number": "40-00001",
+        "System": {"id": 3, "value": "Laser", "color": "blue"},
+        "Tags": [{"id": 1, "value": "ROHS", "color": "red"}],
+        "Category": "Electrical COTS", "Auto": 12, "UUID": "abc",
+        "Manufacturer": [{"id": 5, "value": "Acme"}],
+        "Datasheet": [{"url": "http://f/a.pdf", "name": "a.pdf", "visible_name": "a.pdf"}],
+        "Empty files": [], "Empty select": None, "Old column": {"id": 2, "value": "Gone"},
+    }
+    types = {"Part Number": "text", "System": "single_select", "Tags": "multiple_select",
+             "Category": "formula", "Auto": "autonumber", "UUID": "uuid", "Manufacturer": "link_row",
+             "Datasheet": "file", "Empty files": "file", "Empty select": "single_select"}
+    plain, links, files = split_row_for_restore(row, types)
+    assert plain == {"Part Number": "40-00001", "System": "Laser", "Tags": ["ROHS"],
+                     "Empty select": None, "Old column": "Gone"}
+    assert links == {"Manufacturer": [{"id": 5, "value": "Acme"}]}
+    assert list(files) == ["Datasheet"]
