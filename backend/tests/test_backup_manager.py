@@ -1693,15 +1693,16 @@ def test_retention_never_prunes_manual_backups():
         old = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=60))
         while old.weekday() == 3:
             old -= datetime.timedelta(days=1)
-        for kind in ("manual", "daily"):
+        for kind in ("manual", "daily", "milestone_pre_qi001", "safety_pre_qi001", "safety_pre_restore"):
             with zipfile.ZipFile(os.path.join(tmpdir, f"backup_old_{kind}.zip"), "w") as zf:
                 zf.writestr("manifest.json", json.dumps({
                     "backup_id": f"backup_old_{kind}", "timestamp": old.isoformat(),
                     "backup_type": kind, "is_thursday": False}))
         with patch("app.backup_manager.load_backup_config", return_value={"retention_daily_days": 14, "retention_thursday_weeks": 52}):
             pruned = apply_retention_policy(tmpdir)
-        assert [p["filename"] for p in pruned] == ["backup_old_daily.zip"]
-        assert os.path.exists(os.path.join(tmpdir, "backup_old_manual.zip"))
+        assert sorted(p["filename"] for p in pruned) == ["backup_old_daily.zip", "backup_old_safety_pre_restore.zip"]
+        for kept in ("manual", "milestone_pre_qi001", "safety_pre_qi001"):
+            assert os.path.exists(os.path.join(tmpdir, f"backup_old_{kept}.zip"))
 
 
 def _evening():

@@ -571,12 +571,18 @@ def prune_orphan_blobs(backups_path: str = None) -> list:
     return pruned_paths
 
 
+# Only backups the tool takes by itself are pruned. Any other type (manual, milestone_*,
+# safety_pre_<migration>, ...) is a deliberate snapshot and stays until a person deletes it.
+AUTO_PRUNED_BACKUP_TYPES = {"daily", "safety_pre_restore"}
+
+
 def apply_retention_policy(backups_path: str = None) -> list:
     """
     Applies retention pruning:
     - Retains Thursday backups for 52 weeks (364 days).
     - Retains all other consecutive daily backups for 14 days.
-    - Never prunes manual backups (milestones); a person deletes those.
+    - Prunes only automatic backups (daily, safety_pre_restore); manual and milestone
+      backups stay until a person deletes them.
     - Prunes unreferenced orphan blobs from the blob store.
     Returns list of pruned filenames.
     """
@@ -598,8 +604,9 @@ def apply_retention_policy(backups_path: str = None) -> list:
         ts_str = manifest.get("timestamp")
         if not ts_str:
             continue
-        if manifest.get("backup_type") == "manual":
-            continue  # manual backups are milestones (e.g. before a migration): only a person deletes them
+        # A manifest without a type predates typed backups and keeps the old rule (pruned).
+        if manifest.get("backup_type", "daily") not in AUTO_PRUNED_BACKUP_TYPES:
+            continue  # manual and milestone backups (e.g. before a migration): only a person deletes them
         
         try:
             created_at = datetime.datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
