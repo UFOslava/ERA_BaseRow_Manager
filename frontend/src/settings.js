@@ -463,12 +463,16 @@ const PROBLEM_FIELD_CONFIGS = {
     type: 'select',
     label: 'State',
     options: [
-      { value: 'Production Use', label: 'Production Use' },
-      { value: 'Engineering Use', label: 'Engineering Use' },
-      { value: 'Unknown', label: 'Unknown' },
-      { value: 'Finish Stock (Use Up)', label: 'Finish Stock (Use Up)' },
+      { value: 'Development', label: 'Development' },
+      { value: 'Released', label: 'Released' },
+      { value: 'Superseded', label: 'Superseded' },
       { value: 'EOL', label: 'EOL' },
-      { value: 'Do Not Use (Discard)', label: 'Do Not Use (Discard)' }
+      { value: 'Obsolete', label: 'Obsolete' },
+      { value: 'Unknown', label: 'Unknown' },
+      { value: 'Production Use', label: 'Production Use (legacy)' },
+      { value: 'Engineering Use', label: 'Engineering Use (legacy)' },
+      { value: 'Finish Stock (Use Up)', label: 'Finish Stock (Use Up) (legacy)' },
+      { value: 'Do Not Use (Discard)', label: 'Do Not Use (Discard) (legacy)' }
     ]
   },
   'Source URL': {

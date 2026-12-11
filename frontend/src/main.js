@@ -1583,7 +1583,7 @@ async function loadDefaultView(reset = false) {
         Object.entries(statesData).forEach(([name, info]) => {
           STATE_COLORS[name] = info.color || '#8e9095';
         });
-        // Sync disabledStates to match default filter (all except Production Use)
+        // Sync disabledStates to match default filter (all except DEFAULT_STATE_FILTER)
         disabledStates.clear();
         Object.keys(STATE_COLORS).forEach(name => {
           if (name !== DEFAULT_STATE_FILTER) disabledStates.add(name);
@@ -1667,7 +1667,7 @@ async function refreshData() {
   const isFilterActive = disabledCategories.size > 0 || disabledStates.size > 0;
   const isSearchActive = searchQuery.length >= 4 || isExplicitSearch;
 
-  // Default mode: only the Production Use state filter is active (no category filter, no search)
+  // Default mode: only the DEFAULT_STATE_FILTER state is active (no category filter, no search)
   const isOnlyDefaultStateActive = disabledCategories.size === 0 &&
     disabledStates.size === Object.keys(STATE_COLORS).length - 1 &&
     !disabledStates.has(DEFAULT_STATE_FILTER) &&
@@ -2333,7 +2333,7 @@ function normalizeItemForTree(item) {
 }
 
 // Banner shown when the search found items that the category, state or
-// structure filters hide (by default only "Production Use" is shown).
+// structure filters hide (by default only DEFAULT_STATE_FILTER is shown).
 function renderHiddenMatchesNotice(count) {
   const box = document.createElement('div');
   box.className = 'search-hidden-notice';
@@ -4344,6 +4344,8 @@ function isItemEolOrDeprecated(item) {
   if (!s) return false;
   return (
     s.includes('eol') ||
+    s.includes('obsolete') ||
+    s.includes('superseded') ||
     s.includes('discard') ||
     s.includes('do not use') ||
     s.includes('use up') ||
