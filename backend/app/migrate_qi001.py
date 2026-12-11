@@ -680,7 +680,7 @@ def _ensure_approved_table(api_url, headers, db_id, apply):
         {"name": "MPN", "type": "text"},
         {"name": "Suppliers", "type": "link_row", "link_row_table_id": int(os.getenv("BASEROW_TABLE_SUPPLIERS", "682"))},
         {"name": "Status", "type": "single_select",
-         "select_options": [{"value": s} for s in AML_STATUSES]},
+         "select_options": [{"value": s, "color": "light-gray"} for s in AML_STATUSES]},
         {"name": "Evaluation reference", "type": "text"},
         {"name": "Source URL", "type": "url"},
     ]
