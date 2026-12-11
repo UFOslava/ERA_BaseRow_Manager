@@ -1,27 +1,79 @@
+import {
+  addItemRevision, checkGlobalAuthStatus, createAssembly, createInstructionStep, createItem, deleteAssembly,
+  deleteInstructionSet, deleteInstructionStep, duplicateItem, fetchBomTree, fetchFlatItems, fetchInstructionSetDetails,
+  fetchInstructionSets, fetchItem, fetchManufacturers, fetchQuickActionTemplates, fetchRules, fetchScanStatus,
+  fetchStates, fetchTopLevelItems, fetchUoMs, recategorizeItem, reorderInstructionSteps, searchItems,
+  updateAssembly, updateInstructionStep, updateItem, uploadDatasheet
+} from './api.js';
 import { escapeHtml } from './escape.js';
+import {
+  _pickerLastSearchResults, _pickerSearchDebounceTimer, assemblyChildList, assemblyChildSearch, assemblyChildSearchWrapper, assemblyEdgeId,
+  assemblyInstructionsView, assemblyLength, assemblyLockedChild, assemblyLockedParent, assemblyMeasurementUoM, assemblyModal,
+  assemblyModalTitle, assemblyMode, assemblyParentList, assemblyParentSearch, assemblyParentSearchWrapper, assemblyPcb,
+  assemblyQuantity, assemblySelectedChildId, assemblySelectedParentId, bomExplorerView, btnAddActionItem, btnAddInstructionSet,
+  btnAddItemTrigger, btnAddStep, btnAddToolItem, btnBack, btnBackFromInstructions, btnCancelAssembly,
+  btnCancelCreateItem, btnCancelDuplicateItem, btnCancelInstructionStep, btnCancelInventoryReport, btnCancelItemPicker, btnClearItemPicker,
+  btnCloseAssembly, btnCloseCreateItem, btnCloseDrawer, btnCloseDuplicateItem, btnCloseInstructionStepModal, btnCloseInventoryReport,
+  btnCloseItemPicker, btnConfirmAssembly, btnConfirmCreateItem, btnConfirmDuplicateItem, btnConfirmInventoryReport, btnDeleteAssemblyRelation,
+  btnDeleteInstructionSet, btnDuplicate, btnExportExcel, btnExportMenu, btnFilter, btnRefresh,
+  btnRevert, btnSave, btnSaveInstructionStep, btnUploadStepPhoto, createItemCategory, createItemDescription,
+  createItemModal, dragDropOverlay, drawerOverlay, duplicateItemCategory, duplicateItemDescription, duplicateItemModal,
+  duplicateOptChildren, duplicateOptInstructions, duplicateOptParents, duplicateOptPhotos, effectiveUnitPriceDisplay, exportMenuDropdown,
+  filterDrawer, fullTreeCache, galleryContainer, headerDefaultBrand, headerItemActions, headerItemDesc,
+  headerItemPn, headerItemReminder, inputBlackbox, inputConsumptionUoM, inputDescription, inputExternalPn,
+  inputLotSize, inputManufacturer, inputNotes, inputPhotoFile, inputPrice, inputPurchaseKit,
+  inputPurchaseUoM, inputSource, inputSourcedBy, inputState, inputTargetBuildQty, inputUnitPrice,
+  instructionsComparisonList, instructionSetsList, instructionsParentDesc, instructionsParentPn, instructionsSetTitleBadge, instructionStepModal,
+  instructionStepModalTitle, instructionStepsContainer, inventoryReportModal, itemCategory, itemDetailsView, itemNotes,
+  itemPartNumber, itemPickerModal, itemPickerTargetSelectId, itemPnTag, itemRevision, itemSourcedBy,
+  itemState, lastPriceEdited, lotSizeError, menuExportDirect, menuExportInventory, pickerItemsList,
+  pickerSearchInput, priceUomLabel, problemsAlertBox, problemsList, revisionTagsContainer, searchInput,
+  selectedChildDesc, selectedChildImageBox, selectedChildPn, selectedChildRevisions, selectedChildSection, selectedParentDesc,
+  selectedParentImageBox, selectedParentPn, selectedParentRevisions, selectedParentSection, set_pickerLastSearchResults, set_pickerSearchDebounceTimer,
+  setAddChildForm, setAddChildLength, setAddChildList, setAddChildModal, setAddChildPcb, setAddChildQuantity,
+  setAddChildRevisionTags, setAddChildSearch, setAssemblyChildColumn, setAssemblyChildList, setAssemblyChildSearch, setAssemblyChildSearchWrapper,
+  setAssemblyEdgeId, setAssemblyLength, setAssemblyLockedChild, setAssemblyLockedParent, setAssemblyMeasurementUoM, setAssemblyModal,
+  setAssemblyModalTitle, setAssemblyMode, setAssemblyParentColumn, setAssemblyParentList, setAssemblyParentSearch, setAssemblyParentSearchWrapper,
+  setAssemblyPcb, setAssemblyQuantity, setAssemblySelectedChildId, setAssemblySelectedParentId, setBomExplorerView, setBtnCancelAddChild,
+  setBtnCancelAssembly, setBtnCancelDuplicateItem, setBtnCancelEditAssembly, setBtnCancelInventoryReport, setBtnCloseAddChild, setBtnCloseAssembly,
+  setBtnCloseDrawer, setBtnCloseDuplicateItem, setBtnCloseEditAssembly, setBtnCloseInventoryReport, setBtnConfirmAddChild, setBtnConfirmAssembly,
+  setBtnConfirmDuplicateItem, setBtnConfirmInventoryReport, setBtnDeleteAssembly, setBtnDeleteAssemblyRelation, setBtnDuplicate, setBtnExportExcel,
+  setBtnExportMenu, setBtnFilter, setBtnRefresh, setBtnSaveEditAssembly, setDrawerOverlay, setDuplicateItemCategory,
+  setDuplicateItemDescription, setDuplicateItemModal, setDuplicateOptChildren, setDuplicateOptInstructions, setDuplicateOptParents, setDuplicateOptPhotos,
+  setEditAssemblyItemName, setEditAssemblyLength, setEditAssemblyModal, setEditAssemblyPcb, setEditAssemblyQuantity, setEffectiveUnitPriceDisplay,
+  setExportMenuDropdown, setFilterDrawer, setFullTreeCache, setHeaderDefaultBrand, setHeaderItemActions, setHeaderItemDesc,
+  setHeaderItemPn, setHeaderItemReminder, setInputConsumptionUoM, setInputLotSize, setInputPrice, setInputPurchaseKit,
+  setInputPurchaseUoM, setInputTargetBuildQty, setInputUnitPrice, setInventoryReportModal, setItemDetailsView, setItemPickerTargetSelectId,
+  setLastPriceEdited, setLotSizeError, setMenuExportDirect, setMenuExportInventory, setPriceUomLabel, setSearchInput,
+  setSelectedChildDesc, setSelectedChildImageBox, setSelectedChildName, setSelectedChildPn, setSelectedChildRevisions, setSelectedChildSection,
+  setSelectedParentDesc, setSelectedParentImageBox, setSelectedParentPn, setSelectedParentRevisions, setSelectedParentSection, setStatusIndicator,
+  setStatusText, setTreeContainer, statusIndicator, statusText, stepInputAction, stepInputDescription,
+  stepInputPhotoFile, stepInputQty, stepInputTool, stepPhotoPreview, stepTextPreview, titleDesc,
+  titlePn, treeContainer
+} from './explorer/dom.js';
+import {
+  hasNumericChar, highlightText, isDirectPnOrSearchHelperMatch, itemMatchesQuery as matchItemQuery, matchedFields
+} from './explorer/search.js';
+import {
+  allItems, autoExpandedNodes, categoryRules, currentActionItems, currentDatasheets, currentGalleryIndex,
+  currentImages, currentInstructionComparison, currentInstructionParentId, currentInstructionSetIndex, currentInstructionSteps, currentItem,
+  currentItemId, currentParentItemDetails, currentToolSlots, currentViewMode, DEFAULT_STATE_FILTER, disabledCategories,
+  disabledStates, editingStepId, expandedNodes, filteredTree, filterHasChildren, filterHasParents,
+  insertStepAtIndex, isBusy, isDefaultMode, isExplicitSearch, isFlatItemsLoaded, itemHasChildrenSet,
+  manufacturers, originalData, parentCountsMap, problemsCountMap, rawTree, retryCountdownInterval,
+  scanPollingInterval, searchMode, searchQuery, setAllItems, setCategoryRules, setCurrentActionItems,
+  setCurrentDatasheets, setCurrentGalleryIndex, setCurrentImages, setCurrentInstructionComparison, setCurrentInstructionParentId, setCurrentInstructionSetIndex,
+  setCurrentInstructionSteps, setCurrentItem, setCurrentItemId, setCurrentParentItemDetails, setCurrentToolSlots, setCurrentViewMode,
+  setEditingStepId, setFilteredTree, setFilterHasChildren, setFilterHasParents, setInsertStepAtIndex, setIsBusy,
+  setIsDefaultMode, setIsExplicitSearch, setIsFlatItemsLoaded, setManufacturers, setOriginalData, setRawTree,
+  setRetryCountdownInterval, setScanPollingInterval, setSearchMode, setSearchQuery, setStepPhotoUpload, setTopLevelOffset,
+  setTopLevelTotal, setUoms, STATE_COLORS, stepPhotoUpload, topLevelBatch, topLevelOffset,
+  topLevelTotal, uoms
+} from './explorer/state.js';
+import { setButtonLoading, showConfirmModal, showLoadingToast, showToast, withBusy } from './explorer/ui.js';
+import { openWiExportModal } from './explorer/wi-export.js';
 import { openRevisionDialog } from './revision-dialog.js';
 import { canonicalStateName, lookupByState } from './states.js';
-import { fetchBomTree, fetchTopLevelItems, fetchItem, updateItem, fetchScanStatus, getHealth, fetchRules, fetchManufacturers, uploadDatasheet, fetchFlatItems, searchItems, createAssembly, updateAssembly, deleteAssembly, createItem, duplicateItem, recategorizeItem, addItemRevision, fetchInstructionSets, fetchInstructionSetDetails, createInstructionStep, updateInstructionStep, deleteInstructionStep, reorderInstructionSteps, deleteInstructionSet, fetchQuickActionTemplates, fetchStates, fetchWiTemplates, fetchUoMs, exportWiDocument, checkGlobalAuthStatus } from './api.js';
-import {
-  rawTree, filteredTree, searchQuery, isExplicitSearch, searchMode, expandedNodes,
-  autoExpandedNodes, retryCountdownInterval, isBusy, currentParentItemDetails, currentItemId, currentItem,
-  originalData, currentDatasheets, currentImages, currentGalleryIndex, allItems, isFlatItemsLoaded,
-  uoms, manufacturers, currentInstructionParentId, currentInstructionSetIndex, currentInstructionSteps, currentInstructionComparison,
-  editingStepId, stepPhotoUpload, insertStepAtIndex, currentActionItems, currentToolSlots, scanPollingInterval,
-  categoryRules, disabledCategories, disabledStates, STATE_COLORS, DEFAULT_STATE_FILTER, isDefaultMode,
-  topLevelOffset, topLevelTotal, topLevelBatch, filterHasParents, filterHasChildren, currentViewMode,
-  parentCountsMap, itemHasChildrenSet, problemsCountMap, setRawTree, setFilteredTree, setSearchQuery,
-  setIsExplicitSearch, setSearchMode, setExpandedNodes, setAutoExpandedNodes, setRetryCountdownInterval, setIsBusy,
-  setCurrentParentItemDetails, setCurrentItemId, setCurrentItem, setOriginalData, setCurrentDatasheets, setCurrentImages,
-  setCurrentGalleryIndex, setAllItems, setIsFlatItemsLoaded, setUoms, setManufacturers, setCurrentInstructionParentId,
-  setCurrentInstructionSetIndex, setCurrentInstructionSteps, setCurrentInstructionComparison, setEditingStepId, setStepPhotoUpload, setInsertStepAtIndex,
-  setCurrentActionItems, setCurrentToolSlots, setScanPollingInterval, setCategoryRules, setDisabledCategories, setDisabledStates,
-  setSTATE_COLORS, setIsDefaultMode, setTopLevelOffset, setTopLevelTotal, setTopLevelBatch, setFilterHasParents,
-  setFilterHasChildren, setCurrentViewMode, setParentCountsMap, setItemHasChildrenSet, setProblemsCountMap
-} from './explorer/state.js';
-import { openWiExportModal } from './explorer/wi-export.js';
-import { setButtonLoading, withBusy, showToast, showLoadingToast, showConfirmModal } from './explorer/ui.js';
-import { itemMatchesQuery as matchItemQuery, isDirectPnOrSearchHelperMatch, hasNumericChar, highlightText, matchedFields } from './explorer/search.js';
 
 
 /**
@@ -35,132 +87,20 @@ import { itemMatchesQuery as matchItemQuery, isDirectPnOrSearchHelperMatch, hasN
  */
 
 
-let bomExplorerView = document.getElementById('bom-explorer-view');
-let itemDetailsView = document.getElementById('item-details-view');
-let treeContainer = document.getElementById('tree-container');
-let searchInput = document.getElementById('search-input');
-let btnRefresh = document.getElementById('btn-refresh');
-let statusIndicator = document.getElementById('status-indicator');
-let statusText = document.getElementById('status-text');
-
-let btnExportExcel = null;
-let btnExportMenu = null;
-let exportMenuDropdown = null;
-let menuExportDirect = null;
-let menuExportInventory = null;
-let inventoryReportModal = null;
-let btnCloseInventoryReport = null;
-let btnCancelInventoryReport = null;
-let btnConfirmInventoryReport = null;
-let inputTargetBuildQty = null;
-
-let btnDuplicate = null;
-let duplicateItemModal = null;
-let duplicateItemCategory = null;
-let duplicateItemDescription = null;
-let btnCloseDuplicateItem = null;
-let btnCancelDuplicateItem = null;
-let btnConfirmDuplicateItem = null;
-let duplicateOptParents = null;
-let duplicateOptChildren = null;
-let duplicateOptInstructions = null;
-let duplicateOptPhotos = null;
-
-let headerDefaultBrand = document.getElementById('header-default-brand');
-let headerItemReminder = document.getElementById('header-item-reminder');
-let headerItemPn = document.getElementById('header-item-pn');
-let headerItemDesc = document.getElementById('header-item-desc');
-let headerItemActions = document.getElementById('header-item-actions');
-
-const btnBack = document.getElementById('btn-back');
-const btnSave = document.getElementById('btn-save');
-const btnRevert = document.getElementById('btn-revert');
-const inputDescription = document.getElementById('input-description');
-const inputSource = document.getElementById('input-source');
-const inputExternalPn = document.getElementById('input-external-pn');
-const inputState = document.getElementById('input-state');
-const inputManufacturer = document.getElementById('input-manufacturer');
-let inputPrice = document.getElementById('input-price');
-let inputLotSize = document.getElementById('input-lot-size');
-let inputUnitPrice = document.getElementById('input-unit-price');
-let lotSizeError = document.getElementById('lot-size-error');
-let priceUomLabel = document.getElementById('price-uom-label');
-let effectiveUnitPriceDisplay = document.getElementById('effective-unit-price-display');
-let inputPurchaseUoM = document.getElementById('input-purchase-uom');
-let inputConsumptionUoM = document.getElementById('input-consumption-uom');
-let assemblyMeasurementUoM = document.getElementById('assembly-measurement-uom');
-const inputSourcedBy = document.getElementById('input-sourced-by');
-const inputNotes = document.getElementById('input-notes');
-
-const itemPartNumber = document.getElementById('item-part-number');
-const itemPnTag = document.getElementById('item-pn-tag');
-const itemRevision = document.getElementById('item-revision');
-const itemCategory = document.getElementById('item-category');
-const itemSourcedBy = document.getElementById('item-sourced-by');
-const itemState = document.getElementById('item-state');
-const itemNotes = document.getElementById('item-notes');
-const titlePn = document.getElementById('title-pn');
-const titleDesc = document.getElementById('title-desc');
-const revisionTagsContainer = document.getElementById('revision-tags-container');
-const inputPhotoFile = document.getElementById('input-photo-file');
-const dragDropOverlay = document.getElementById('drag-drop-overlay');
-const galleryContainer = document.getElementById('gallery-container');
-const problemsAlertBox = document.getElementById('problems-alert-box');
-const problemsList = document.getElementById('problems-list');
-
-const inputBlackbox = document.getElementById('input-blackbox');
-let inputPurchaseKit = document.getElementById('input-purchase-kit');
-const instructionSetsList = document.getElementById('instruction-sets-list');
-const btnAddInstructionSet = document.getElementById('btn-add-instruction-set');
-
-const assemblyInstructionsView = document.getElementById('assembly-instructions-view');
-const btnBackFromInstructions = document.getElementById('btn-back-from-instructions');
-const instructionsSetTitleBadge = document.getElementById('instructions-set-title-badge');
-const btnDeleteInstructionSet = document.getElementById('btn-delete-instruction-set');
-const instructionsParentPn = document.getElementById('instructions-parent-pn');
-const instructionsParentDesc = document.getElementById('instructions-parent-desc');
-
-const instructionsComparisonList = document.getElementById('instructions-comparison-list');
-const instructionStepsContainer = document.getElementById('instruction-steps-container');
-const btnAddStep = document.getElementById('btn-add-step');
-
-const instructionStepModal = document.getElementById('instruction-step-modal');
-const instructionStepModalTitle = document.getElementById('instruction-step-modal-title');
-const btnCloseInstructionStepModal = document.getElementById('btn-close-instruction-step-modal');
-const btnCancelInstructionStep = document.getElementById('btn-cancel-instruction-step');
-const btnSaveInstructionStep = document.getElementById('btn-save-instruction-step');
-
-const stepInputAction = document.getElementById('step-input-action');
-const stepInputQty = document.getElementById('step-input-qty');
-const stepInputChild = document.getElementById('step-input-child');
-const stepInputReceiving = document.getElementById('step-input-receiving');
-const stepInputTool = document.getElementById('step-input-tool');
-const stepInputDescription = document.getElementById('step-input-description');
-const stepTextPreview = document.getElementById('step-text-preview');
-const stepInputPhotoFile = document.getElementById('step-input-photo-file');
-const btnUploadStepPhoto = document.getElementById('btn-upload-step-photo');
-const stepPhotoPreview = document.getElementById('step-photo-preview');
-const stepInputToll = document.getElementById('step-input-toll');
-const btnAddActionItem = document.getElementById('btn-add-action-item');
-const actionItemsListContainer = document.getElementById('action-items-list-container');
-const btnAddToolItem = document.getElementById('btn-add-tool-item');
-const toolsListContainer = document.getElementById('tools-list-container');
 
 
-// Item Picker Modal DOM variables
-const itemPickerModal = document.getElementById('item-picker-modal');
-const btnCloseItemPicker = document.getElementById('btn-close-item-picker');
-const btnCancelItemPicker = document.getElementById('btn-cancel-item-picker');
-const btnClearItemPicker = document.getElementById('btn-clear-item-picker');
-const pickerSearchInput = document.getElementById('picker-search-input');
-const pickerItemsList = document.getElementById('picker-items-list');
 
-let itemPickerTargetSelectId = null;
 
-let btnFilter = document.getElementById('btn-filter');
-let filterDrawer = document.getElementById('filter-drawer');
-let btnCloseDrawer = document.getElementById('btn-close-drawer');
-let drawerOverlay = document.getElementById('drawer-overlay');
+
+
+
+
+
+
+
+
+
+
 
 
 
@@ -194,7 +134,6 @@ function applyRevisionTagStateColor(tag, stateName, isActive = false) {
   }
 }
 
-let lastPriceEdited = 'unit'; // 'unit' | 'total'
 
 function formatPriceNumber(num) {
   if (num === null || num === undefined || isNaN(num)) return '';
@@ -203,7 +142,7 @@ function formatPriceNumber(num) {
 }
 
 function handleTotalPriceInput() {
-  lastPriceEdited = 'total';
+  setLastPriceEdited('total');
   const totalVal = inputPrice ? inputPrice.value.trim() : '';
   const lotVal = inputLotSize ? inputLotSize.value.trim() : '1';
   const lotNum = parseFloat(lotVal);
@@ -221,7 +160,7 @@ function handleTotalPriceInput() {
 }
 
 function handleUnitPriceInput() {
-  lastPriceEdited = 'unit';
+  setLastPriceEdited('unit');
   const unitVal = inputUnitPrice ? inputUnitPrice.value.trim() : '';
   const lotVal = inputLotSize ? inputLotSize.value.trim() : '1';
   const lotNum = parseFloat(lotVal);
@@ -328,134 +267,64 @@ function updateViewModeUI() {
   }
 }
 
-// Unified Assembly Modal Selectors with fallback support for legacy tests
-let assemblyModal = null;
-let btnCloseAssembly = null;
-let assemblyModalTitle = null;
-let assemblyParentColumn = null;
-let assemblyParentSearchWrapper = null;
-let assemblyParentSearch = null;
-let assemblyParentList = null;
-let selectedParentSection = null;
-let selectedParentImageBox = null;
-let selectedParentPn = null;
-let selectedParentDesc = null;
-let selectedParentRevisions = null;
 
-let assemblyChildColumn = null;
-let assemblyChildSearchWrapper = null;
-let assemblyChildSearch = null;
-let assemblyChildList = null;
-let selectedChildSection = null;
-let selectedChildImageBox = null;
-let selectedChildPn = null;
-let selectedChildDesc = null;
-let selectedChildRevisions = null;
 
-let assemblyQuantity = null;
-let assemblyLength = null;
-let assemblyPcb = null;
-let btnDeleteAssemblyRelation = null;
-let btnCancelAssembly = null;
-let btnConfirmAssembly = null;
 
-// Unified Assembly Modal State & Compatibility wrappers
-let assemblyMode = null; // 'create' or 'edit'
-let assemblyEdgeId = null;
-let assemblySelectedParentId = null;
-let assemblySelectedChildId = null;
-let assemblyLockedParent = false;
-let assemblyLockedChild = false;
 
-// Legacy variables for test compatibility
-let addChildModal = null;
-let btnCloseAddChild = null;
-let addChildSearch = null;
-let addChildList = null;
-let addChildForm = null;
-let selectedChildName = null;
-let addChildRevisionTags = null;
-let addChildQuantity = null;
-let addChildLength = null;
-let addChildPcb = null;
-let btnCancelAddChild = null;
-let btnConfirmAddChild = null;
 
-let editAssemblyModal = null;
-let btnCloseEditAssembly = null;
-let editAssemblyItemName = null;
-let editAssemblyQuantity = null;
-let editAssemblyLength = null;
-let editAssemblyPcb = null;
-let btnDeleteAssembly = null;
-let btnCancelEditAssembly = null;
-let btnSaveEditAssembly = null;
 
-let addChildParentId = null;
-let addChildSelectedItemId = null;
-let addChildSelectedRevId = null;
-let editAssemblyEdgeId = null;
-let editAssemblyNode = null;
 
-// Create Item Modal Selectors
-const createItemModal = document.getElementById('create-item-modal');
-const btnCloseCreateItem = document.getElementById('btn-close-create-item');
-const btnCancelCreateItem = document.getElementById('btn-cancel-create-item');
-const btnConfirmCreateItem = document.getElementById('btn-confirm-create-item');
-const createItemCategory = document.getElementById('create-item-category');
-const createItemDescription = document.getElementById('create-item-description');
-const btnAddItemTrigger = document.getElementById('btn-add-item-trigger');
 
 async function init() {
-  bomExplorerView = document.getElementById('bom-explorer-view') || bomExplorerView;
-  itemDetailsView = document.getElementById('item-details-view') || itemDetailsView;
-  treeContainer = document.getElementById('tree-container') || treeContainer;
-  searchInput = document.getElementById('search-input') || searchInput;
-  btnRefresh = document.getElementById('btn-refresh') || btnRefresh;
-  statusIndicator = document.getElementById('status-indicator') || statusIndicator;
-  statusText = document.getElementById('status-text') || statusText;
-  btnFilter = document.getElementById('btn-filter') || btnFilter;
-  filterDrawer = document.getElementById('filter-drawer') || filterDrawer;
-  btnCloseDrawer = document.getElementById('btn-close-drawer') || btnCloseDrawer;
-  drawerOverlay = document.getElementById('drawer-overlay') || drawerOverlay;
-  inputPrice = document.getElementById('input-price') || inputPrice;
-  inputLotSize = document.getElementById('input-lot-size') || inputLotSize;
-  inputUnitPrice = document.getElementById('input-unit-price') || inputUnitPrice;
-  lotSizeError = document.getElementById('lot-size-error') || lotSizeError;
-  priceUomLabel = document.getElementById('price-uom-label') || priceUomLabel;
-  effectiveUnitPriceDisplay = document.getElementById('effective-unit-price-display') || effectiveUnitPriceDisplay;
-  inputPurchaseUoM = document.getElementById('input-purchase-uom') || inputPurchaseUoM;
-  inputConsumptionUoM = document.getElementById('input-consumption-uom') || inputConsumptionUoM;
-  assemblyMeasurementUoM = document.getElementById('assembly-measurement-uom') || assemblyMeasurementUoM;
-  inputPurchaseKit = document.getElementById('input-purchase-kit') || inputPurchaseKit;
-  btnExportExcel = document.getElementById('btn-export-excel') || btnExportExcel;
-  btnExportMenu = document.getElementById('btn-export-menu') || btnExportMenu;
-  exportMenuDropdown = document.getElementById('export-menu-dropdown') || exportMenuDropdown;
-  menuExportDirect = document.getElementById('menu-export-direct') || menuExportDirect;
-  menuExportInventory = document.getElementById('menu-export-inventory') || menuExportInventory;
-  inventoryReportModal = document.getElementById('inventory-report-modal') || inventoryReportModal;
-  btnCloseInventoryReport = document.getElementById('btn-close-inventory-report') || btnCloseInventoryReport;
-  btnCancelInventoryReport = document.getElementById('btn-cancel-inventory-report') || btnCancelInventoryReport;
-  btnConfirmInventoryReport = document.getElementById('btn-confirm-inventory-report') || btnConfirmInventoryReport;
-  inputTargetBuildQty = document.getElementById('input-target-build-qty') || inputTargetBuildQty;
+  setBomExplorerView(document.getElementById('bom-explorer-view') || bomExplorerView);
+  setItemDetailsView(document.getElementById('item-details-view') || itemDetailsView);
+  setTreeContainer(document.getElementById('tree-container') || treeContainer);
+  setSearchInput(document.getElementById('search-input') || searchInput);
+  setBtnRefresh(document.getElementById('btn-refresh') || btnRefresh);
+  setStatusIndicator(document.getElementById('status-indicator') || statusIndicator);
+  setStatusText(document.getElementById('status-text') || statusText);
+  setBtnFilter(document.getElementById('btn-filter') || btnFilter);
+  setFilterDrawer(document.getElementById('filter-drawer') || filterDrawer);
+  setBtnCloseDrawer(document.getElementById('btn-close-drawer') || btnCloseDrawer);
+  setDrawerOverlay(document.getElementById('drawer-overlay') || drawerOverlay);
+  setInputPrice(document.getElementById('input-price') || inputPrice);
+  setInputLotSize(document.getElementById('input-lot-size') || inputLotSize);
+  setInputUnitPrice(document.getElementById('input-unit-price') || inputUnitPrice);
+  setLotSizeError(document.getElementById('lot-size-error') || lotSizeError);
+  setPriceUomLabel(document.getElementById('price-uom-label') || priceUomLabel);
+  setEffectiveUnitPriceDisplay(document.getElementById('effective-unit-price-display') || effectiveUnitPriceDisplay);
+  setInputPurchaseUoM(document.getElementById('input-purchase-uom') || inputPurchaseUoM);
+  setInputConsumptionUoM(document.getElementById('input-consumption-uom') || inputConsumptionUoM);
+  setAssemblyMeasurementUoM(document.getElementById('assembly-measurement-uom') || assemblyMeasurementUoM);
+  setInputPurchaseKit(document.getElementById('input-purchase-kit') || inputPurchaseKit);
+  setBtnExportExcel(document.getElementById('btn-export-excel') || btnExportExcel);
+  setBtnExportMenu(document.getElementById('btn-export-menu') || btnExportMenu);
+  setExportMenuDropdown(document.getElementById('export-menu-dropdown') || exportMenuDropdown);
+  setMenuExportDirect(document.getElementById('menu-export-direct') || menuExportDirect);
+  setMenuExportInventory(document.getElementById('menu-export-inventory') || menuExportInventory);
+  setInventoryReportModal(document.getElementById('inventory-report-modal') || inventoryReportModal);
+  setBtnCloseInventoryReport(document.getElementById('btn-close-inventory-report') || btnCloseInventoryReport);
+  setBtnCancelInventoryReport(document.getElementById('btn-cancel-inventory-report') || btnCancelInventoryReport);
+  setBtnConfirmInventoryReport(document.getElementById('btn-confirm-inventory-report') || btnConfirmInventoryReport);
+  setInputTargetBuildQty(document.getElementById('input-target-build-qty') || inputTargetBuildQty);
 
-  btnDuplicate = document.getElementById('btn-duplicate') || btnDuplicate;
-  duplicateItemModal = document.getElementById('duplicate-item-modal') || duplicateItemModal;
-  duplicateItemCategory = document.getElementById('duplicate-item-category') || duplicateItemCategory;
-  duplicateItemDescription = document.getElementById('duplicate-item-description') || duplicateItemDescription;
-  btnCloseDuplicateItem = document.getElementById('btn-close-duplicate-item') || btnCloseDuplicateItem;
-  btnCancelDuplicateItem = document.getElementById('btn-cancel-duplicate-item') || btnCancelDuplicateItem;
-  btnConfirmDuplicateItem = document.getElementById('btn-confirm-duplicate-item') || btnConfirmDuplicateItem;
-  duplicateOptParents = document.getElementById('duplicate-opt-parents') || duplicateOptParents;
-  duplicateOptChildren = document.getElementById('duplicate-opt-children') || duplicateOptChildren;
-  duplicateOptInstructions = document.getElementById('duplicate-opt-instructions') || duplicateOptInstructions;
-  duplicateOptPhotos = document.getElementById('duplicate-opt-photos') || duplicateOptPhotos;
+  setBtnDuplicate(document.getElementById('btn-duplicate') || btnDuplicate);
+  setDuplicateItemModal(document.getElementById('duplicate-item-modal') || duplicateItemModal);
+  setDuplicateItemCategory(document.getElementById('duplicate-item-category') || duplicateItemCategory);
+  setDuplicateItemDescription(document.getElementById('duplicate-item-description') || duplicateItemDescription);
+  setBtnCloseDuplicateItem(document.getElementById('btn-close-duplicate-item') || btnCloseDuplicateItem);
+  setBtnCancelDuplicateItem(document.getElementById('btn-cancel-duplicate-item') || btnCancelDuplicateItem);
+  setBtnConfirmDuplicateItem(document.getElementById('btn-confirm-duplicate-item') || btnConfirmDuplicateItem);
+  setDuplicateOptParents(document.getElementById('duplicate-opt-parents') || duplicateOptParents);
+  setDuplicateOptChildren(document.getElementById('duplicate-opt-children') || duplicateOptChildren);
+  setDuplicateOptInstructions(document.getElementById('duplicate-opt-instructions') || duplicateOptInstructions);
+  setDuplicateOptPhotos(document.getElementById('duplicate-opt-photos') || duplicateOptPhotos);
 
-  headerDefaultBrand = document.getElementById('header-default-brand') || headerDefaultBrand;
-  headerItemReminder = document.getElementById('header-item-reminder') || headerItemReminder;
-  headerItemPn = document.getElementById('header-item-pn') || headerItemPn;
-  headerItemDesc = document.getElementById('header-item-desc') || headerItemDesc;
-  headerItemActions = document.getElementById('header-item-actions') || headerItemActions;
+  setHeaderDefaultBrand(document.getElementById('header-default-brand') || headerDefaultBrand);
+  setHeaderItemReminder(document.getElementById('header-item-reminder') || headerItemReminder);
+  setHeaderItemPn(document.getElementById('header-item-pn') || headerItemPn);
+  setHeaderItemDesc(document.getElementById('header-item-desc') || headerItemDesc);
+  setHeaderItemActions(document.getElementById('header-item-actions') || headerItemActions);
 
   if (typeof window !== 'undefined') {
     window.addEventListener('scroll', updateHeaderScrollState, { passive: true });
@@ -592,7 +461,7 @@ async function init() {
   const btnChangeParent = document.getElementById('btn-change-parent');
   if (btnChangeParent) {
     btnChangeParent.addEventListener('click', () => {
-      assemblySelectedParentId = null;
+      setAssemblySelectedParentId(null);
       updateSelectedParentDisplay();
       checkAssemblyConfirmState();
       if (assemblyParentSearch) {
@@ -606,7 +475,7 @@ async function init() {
   const btnChangeChild = document.getElementById('btn-change-child');
   if (btnChangeChild) {
     btnChangeChild.addEventListener('click', () => {
-      assemblySelectedChildId = null;
+      setAssemblySelectedChildId(null);
       updateSelectedChildDisplay();
       checkAssemblyConfirmState();
       if (assemblyChildSearch) {
@@ -1359,7 +1228,7 @@ async function showItemPage(itemId) {
     }
     if (inputLotSize) inputLotSize.classList.remove('is-invalid');
     if (lotSizeError) lotSizeError.style.display = 'none';
-    lastPriceEdited = 'unit';
+    setLastPriceEdited('unit');
     updatePriceDisplay();
     if (inputSourcedBy) inputSourcedBy.value = originalData.sourcedBy;
     if (inputNotes) inputNotes.value = originalData.notes;
@@ -1424,7 +1293,7 @@ function revertChanges() {
   }
   if (inputLotSize) inputLotSize.classList.remove('is-invalid');
   if (lotSizeError) lotSizeError.style.display = 'none';
-  lastPriceEdited = 'unit';
+  setLastPriceEdited('unit');
   updatePriceDisplay();
   if (inputSourcedBy) inputSourcedBy.value = originalData.sourcedBy;
   if (inputNotes) inputNotes.value = originalData.notes;
@@ -1952,14 +1821,13 @@ function filterNode(node, query, currentPath, parentPaths, ancestorMatched = fal
   return null;
 }
 
-let fullTreeCache = null;
 
 async function ensureNodeChildrenLoaded(node) {
   if (node.children && node.children.length > 0) {
     return;
   }
   if (!fullTreeCache) {
-    fullTreeCache = await fetchBomTree();
+    setFullTreeCache(await fetchBomTree());
   }
   
   const foundNode = findNodeInTree(fullTreeCache, node.id);
@@ -3700,7 +3568,7 @@ function closeDuplicateItemModal() {
 
 function openInventoryReportModal() {
   if (!inventoryReportModal) {
-    inventoryReportModal = document.getElementById('inventory-report-modal');
+    setInventoryReportModal(document.getElementById('inventory-report-modal'));
   }
   if (!inventoryReportModal) return;
   if (inputTargetBuildQty) inputTargetBuildQty.value = '1';
@@ -3715,7 +3583,7 @@ function openInventoryReportModal() {
 
 function closeInventoryReportModal() {
   if (!inventoryReportModal) {
-    inventoryReportModal = document.getElementById('inventory-report-modal');
+    setInventoryReportModal(document.getElementById('inventory-report-modal'));
   }
   if (!inventoryReportModal) return;
   inventoryReportModal.classList.remove('open');
@@ -3889,44 +3757,44 @@ function updateMeasurementFieldVisibility() {
 
 function openAssemblyModal(options = {}) {
   // Re-evaluate modal and sub-element variables dynamically to support legacy fallback modes
-  assemblyModal = document.getElementById('assembly-modal') || 
-                  (options.edgeId ? document.getElementById('edit-assembly-modal') : document.getElementById('add-child-modal'));
-  btnCloseAssembly = document.getElementById('btn-close-assembly') || 
-                     (options.edgeId ? document.getElementById('btn-close-edit-assembly') : document.getElementById('btn-close-add-child'));
-  btnCancelAssembly = document.getElementById('btn-cancel-assembly') || 
-                      (options.edgeId ? document.getElementById('btn-cancel-edit-assembly') : document.getElementById('btn-cancel-add-child'));
-  btnConfirmAssembly = document.getElementById('btn-confirm-assembly') || 
-                       (options.edgeId ? document.getElementById('btn-save-edit-assembly') : document.getElementById('btn-confirm-add-child'));
-  btnDeleteAssemblyRelation = document.getElementById('btn-delete-assembly-relation') || document.getElementById('btn-delete-assembly');
+  setAssemblyModal(document.getElementById('assembly-modal') || 
+                  (options.edgeId ? document.getElementById('edit-assembly-modal') : document.getElementById('add-child-modal')));
+  setBtnCloseAssembly(document.getElementById('btn-close-assembly') || 
+                     (options.edgeId ? document.getElementById('btn-close-edit-assembly') : document.getElementById('btn-close-add-child')));
+  setBtnCancelAssembly(document.getElementById('btn-cancel-assembly') || 
+                      (options.edgeId ? document.getElementById('btn-cancel-edit-assembly') : document.getElementById('btn-cancel-add-child')));
+  setBtnConfirmAssembly(document.getElementById('btn-confirm-assembly') || 
+                       (options.edgeId ? document.getElementById('btn-save-edit-assembly') : document.getElementById('btn-confirm-add-child')));
+  setBtnDeleteAssemblyRelation(document.getElementById('btn-delete-assembly-relation') || document.getElementById('btn-delete-assembly'));
   
-  assemblyModalTitle = document.getElementById('assembly-modal-title');
-  assemblyParentColumn = document.getElementById('assembly-parent-column');
-  assemblyParentSearchWrapper = document.getElementById('assembly-parent-search-wrapper');
-  assemblyParentSearch = document.getElementById('assembly-parent-search');
-  assemblyParentList = document.getElementById('assembly-parent-list');
-  selectedParentSection = document.getElementById('selected-parent-section');
-  selectedParentImageBox = document.getElementById('selected-parent-image-box');
-  selectedParentPn = document.getElementById('selected-parent-pn');
-  selectedParentDesc = document.getElementById('selected-parent-desc');
-  selectedParentRevisions = document.getElementById('selected-parent-revisions');
+  setAssemblyModalTitle(document.getElementById('assembly-modal-title'));
+  setAssemblyParentColumn(document.getElementById('assembly-parent-column'));
+  setAssemblyParentSearchWrapper(document.getElementById('assembly-parent-search-wrapper'));
+  setAssemblyParentSearch(document.getElementById('assembly-parent-search'));
+  setAssemblyParentList(document.getElementById('assembly-parent-list'));
+  setSelectedParentSection(document.getElementById('selected-parent-section'));
+  setSelectedParentImageBox(document.getElementById('selected-parent-image-box'));
+  setSelectedParentPn(document.getElementById('selected-parent-pn'));
+  setSelectedParentDesc(document.getElementById('selected-parent-desc'));
+  setSelectedParentRevisions(document.getElementById('selected-parent-revisions'));
 
-  assemblyChildColumn = document.getElementById('assembly-child-column');
-  assemblyChildSearchWrapper = document.getElementById('assembly-child-search-wrapper');
-  assemblyChildSearch = document.getElementById('assembly-child-search') || document.getElementById('add-child-search');
-  assemblyChildList = document.getElementById('assembly-child-list') || document.getElementById('add-child-list');
-  selectedChildSection = document.getElementById('selected-child-section') || document.getElementById('add-child-form');
-  selectedChildImageBox = document.getElementById('selected-child-image-box');
-  selectedChildPn = document.getElementById('selected-child-pn') || document.getElementById('selected-child-name');
-  selectedChildDesc = document.getElementById('selected-child-desc') || document.getElementById('edit-assembly-item-name');
-  selectedChildRevisions = document.getElementById('selected-child-revisions') || document.getElementById('add-child-revision-tags');
+  setAssemblyChildColumn(document.getElementById('assembly-child-column'));
+  setAssemblyChildSearchWrapper(document.getElementById('assembly-child-search-wrapper'));
+  setAssemblyChildSearch(document.getElementById('assembly-child-search') || document.getElementById('add-child-search'));
+  setAssemblyChildList(document.getElementById('assembly-child-list') || document.getElementById('add-child-list'));
+  setSelectedChildSection(document.getElementById('selected-child-section') || document.getElementById('add-child-form'));
+  setSelectedChildImageBox(document.getElementById('selected-child-image-box'));
+  setSelectedChildPn(document.getElementById('selected-child-pn') || document.getElementById('selected-child-name'));
+  setSelectedChildDesc(document.getElementById('selected-child-desc') || document.getElementById('edit-assembly-item-name'));
+  setSelectedChildRevisions(document.getElementById('selected-child-revisions') || document.getElementById('add-child-revision-tags'));
 
-  assemblyQuantity = document.getElementById('assembly-quantity') || 
-                     (options.edgeId ? document.getElementById('edit-assembly-quantity') : document.getElementById('add-child-quantity'));
-  assemblyLength = document.getElementById('assembly-length') || 
-                   (options.edgeId ? document.getElementById('edit-assembly-length') : document.getElementById('add-child-length'));
-  assemblyMeasurementUoM = document.getElementById('assembly-measurement-uom');
-  assemblyPcb = document.getElementById('assembly-pcb') || 
-                (options.edgeId ? document.getElementById('edit-assembly-pcb') : document.getElementById('add-child-pcb'));
+  setAssemblyQuantity(document.getElementById('assembly-quantity') || 
+                     (options.edgeId ? document.getElementById('edit-assembly-quantity') : document.getElementById('add-child-quantity')));
+  setAssemblyLength(document.getElementById('assembly-length') || 
+                   (options.edgeId ? document.getElementById('edit-assembly-length') : document.getElementById('add-child-length')));
+  setAssemblyMeasurementUoM(document.getElementById('assembly-measurement-uom'));
+  setAssemblyPcb(document.getElementById('assembly-pcb') || 
+                (options.edgeId ? document.getElementById('edit-assembly-pcb') : document.getElementById('add-child-pcb')));
 
   if (assemblyMeasurementUoM) {
     populateUoMDropdown(assemblyMeasurementUoM);
@@ -3944,41 +3812,41 @@ function openAssemblyModal(options = {}) {
   });
 
   // Legacy variables for test compatibility
-  addChildModal = assemblyModal;
-  btnCloseAddChild = btnCloseAssembly;
-  addChildSearch = assemblyChildSearch;
-  addChildList = assemblyChildList;
-  addChildForm = selectedChildSection;
-  selectedChildName = selectedChildPn;
-  addChildRevisionTags = selectedChildRevisions;
-  addChildQuantity = assemblyQuantity;
-  addChildLength = assemblyLength;
-  addChildPcb = assemblyPcb;
-  btnCancelAddChild = btnCancelAssembly;
-  btnConfirmAddChild = btnConfirmAssembly;
+  setAddChildModal(assemblyModal);
+  setBtnCloseAddChild(btnCloseAssembly);
+  setAddChildSearch(assemblyChildSearch);
+  setAddChildList(assemblyChildList);
+  setAddChildForm(selectedChildSection);
+  setSelectedChildName(selectedChildPn);
+  setAddChildRevisionTags(selectedChildRevisions);
+  setAddChildQuantity(assemblyQuantity);
+  setAddChildLength(assemblyLength);
+  setAddChildPcb(assemblyPcb);
+  setBtnCancelAddChild(btnCancelAssembly);
+  setBtnConfirmAddChild(btnConfirmAssembly);
 
-  editAssemblyModal = assemblyModal;
-  btnCloseEditAssembly = btnCloseAssembly;
-  editAssemblyItemName = selectedChildDesc;
-  editAssemblyQuantity = assemblyQuantity;
-  editAssemblyLength = assemblyLength;
-  editAssemblyPcb = assemblyPcb;
-  btnDeleteAssembly = btnDeleteAssemblyRelation;
-  btnCancelEditAssembly = btnCancelAssembly;
-  btnSaveEditAssembly = btnConfirmAssembly;
+  setEditAssemblyModal(assemblyModal);
+  setBtnCloseEditAssembly(btnCloseAssembly);
+  setEditAssemblyItemName(selectedChildDesc);
+  setEditAssemblyQuantity(assemblyQuantity);
+  setEditAssemblyLength(assemblyLength);
+  setEditAssemblyPcb(assemblyPcb);
+  setBtnDeleteAssembly(btnDeleteAssemblyRelation);
+  setBtnCancelEditAssembly(btnCancelAssembly);
+  setBtnSaveEditAssembly(btnConfirmAssembly);
 
   if (!assemblyModal) return;
 
-  assemblySelectedParentId = options.parentId || null;
-  assemblySelectedChildId = options.childId || null;
-  assemblyLockedParent = !!options.parentId;
-  assemblyLockedChild = !!options.childId;
+  setAssemblySelectedParentId(options.parentId || null);
+  setAssemblySelectedChildId(options.childId || null);
+  setAssemblyLockedParent(!!options.parentId);
+  setAssemblyLockedChild(!!options.childId);
   
   if (options.edgeId) {
-    assemblyMode = 'edit';
-    assemblyEdgeId = options.edgeId;
-    assemblyLockedParent = true;
-    assemblyLockedChild = true;
+    setAssemblyMode('edit');
+    setAssemblyEdgeId(options.edgeId);
+    setAssemblyLockedParent(true);
+    setAssemblyLockedChild(true);
     
     if (assemblyModalTitle) assemblyModalTitle.textContent = "Edit Assembly Properties";
     if (btnDeleteAssemblyRelation) btnDeleteAssemblyRelation.style.display = 'block';
@@ -4007,12 +3875,12 @@ function openAssemblyModal(options = {}) {
     if (assemblyPcb) assemblyPcb.value = options.pcb_symbol || '';
     
     if (options.node) {
-      if (!assemblySelectedParentId) assemblySelectedParentId = options.node.parent_id;
-      if (!assemblySelectedChildId) assemblySelectedChildId = options.node.id;
+      if (!assemblySelectedParentId) setAssemblySelectedParentId(options.node.parent_id);
+      if (!assemblySelectedChildId) setAssemblySelectedChildId(options.node.id);
     }
   } else {
-    assemblyMode = 'create';
-    assemblyEdgeId = null;
+    setAssemblyMode('create');
+    setAssemblyEdgeId(null);
     
     if (assemblyModalTitle) assemblyModalTitle.textContent = "Add Assembly Relation";
     if (btnDeleteAssemblyRelation) btnDeleteAssemblyRelation.style.display = 'none';
@@ -4195,7 +4063,7 @@ function updateSelectedParentDisplay() {
         tag.style.cursor = 'pointer';
         tag.addEventListener('click', (e) => {
           e.stopPropagation();
-          assemblySelectedParentId = revItem.id;
+          setAssemblySelectedParentId(revItem.id);
           updateSelectedParentDisplay();
           checkAssemblyConfirmState();
         });
@@ -4300,7 +4168,7 @@ function updateSelectedChildDisplay() {
         tag.style.cursor = 'pointer';
         tag.addEventListener('click', (e) => {
           e.stopPropagation();
-          assemblySelectedChildId = revItem.id;
+          setAssemblySelectedChildId(revItem.id);
           updateSelectedChildDisplay();
           checkAssemblyConfirmState();
         });
@@ -4418,7 +4286,7 @@ function renderAssemblyParentList() {
       <div class="row-desc" style="${descStyle}">${item["Item description"] ? highlightText(item["Item description"], query) : 'No description'}</div>
     `;
     row.addEventListener('click', () => {
-      assemblySelectedParentId = item.id;
+      setAssemblySelectedParentId(item.id);
       updateSelectedParentDisplay();
       checkAssemblyConfirmState();
     });
@@ -4495,7 +4363,7 @@ function renderAssemblyChildList() {
       <div class="row-desc" style="${descStyle}">${item["Item description"] ? highlightText(item["Item description"], query) : 'No description'}</div>
     `;
     row.addEventListener('click', () => {
-      assemblySelectedChildId = item.id;
+      setAssemblySelectedChildId(item.id);
       updateSelectedChildDisplay();
       checkAssemblyConfirmState();
     });
@@ -4590,7 +4458,7 @@ function renderAddChildList() {
   renderAssemblyChildList();
 }
 function selectChildItem(item) {
-  assemblySelectedChildId = item.id;
+  setAssemblySelectedChildId(item.id);
   updateSelectedChildDisplay();
   checkAssemblyConfirmState();
 }
@@ -5839,8 +5707,6 @@ function setPickerValue(targetSelectId, itemId) {
   }
 }
 
-let _pickerSearchDebounceTimer = null;
-let _pickerLastSearchResults = [];
 
 function initItemPicker() {
   document.querySelectorAll('.btn-choose-item, .item-display-trigger').forEach(btn => {
@@ -5900,15 +5766,15 @@ function initItemPicker() {
       }
 
       _renderPickerPrompt('Searching Baserow...');
-      _pickerSearchDebounceTimer = setTimeout(() => {
+      set_pickerSearchDebounceTimer(setTimeout(() => {
         _doPickerSearch(query);
-      }, 300);
+      }, 300));
     });
   }
 }
 
 async function openItemPicker(targetSelectId) {
-  itemPickerTargetSelectId = targetSelectId;
+  setItemPickerTargetSelectId(targetSelectId);
 
   if (pickerSearchInput) {
     pickerSearchInput.value = '';
@@ -5993,7 +5859,7 @@ async function _doPickerSearch(query) {
   if (!pickerItemsList) return;
   try {
     const items = await searchItems(query, 200);
-    _pickerLastSearchResults = items;
+    set_pickerLastSearchResults(items);
     _renderPickerItems(items, query);
   } catch (err) {
     pickerItemsList.innerHTML = `<div style="color: var(--color-danger); text-align: center; padding: 0.5rem; font-size: 0.85rem;">Search failed: ${escapeHtml(err.message)}</div>`;
