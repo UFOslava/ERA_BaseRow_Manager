@@ -2176,12 +2176,17 @@ function renderBackupsList(backups) {
     }
 
     const dateStr = b.created_at_display || (b.timestamp ? new Date(b.timestamp).toLocaleString() : b.backup_id);
+    const failedTables = (b.errors || []).filter(e => !e.attachment).map(e => e.table);
+    const incompleteBadge = b.complete === false
+      ? `<span class="auth-pill pill-danger" title="${escapeHtml('Could not read: ' + failedTables.join(', '))}"><i class="fa-solid fa-triangle-exclamation"></i> Incomplete</span>`
+      : '';
 
     card.innerHTML = `
       <div class="backup-info-main">
         <div class="backup-timestamp-row">
           <span class="backup-timestamp-text"><i class="fa-solid fa-file-zipper" style="color: var(--color-gold-bright); margin-right: 0.35rem;"></i>${escapeHtml(dateStr)}</span>
           ${retentionBadge}
+          ${incompleteBadge}
         </div>
         <div class="backup-metrics-row">
           <span class="backup-metric-pill" title="BOM Items count"><i class="fa-solid fa-microchip"></i> <strong>${m.bom_items_count ?? 0}</strong> BOM</span>

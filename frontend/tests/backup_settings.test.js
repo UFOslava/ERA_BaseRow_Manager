@@ -114,6 +114,21 @@ describe('Backup and Restore Settings', () => {
     expect(cards[1].textContent).toContain('512 KB');
   });
 
+  it('flags an incomplete backup and names the tables it could not read', () => {
+    settingsModule.renderBackupsList([
+      { ...mockBackups[1], complete: false, errors: [
+        { table: 'Assembly', error: 'timeout' },
+        { table: 'BOM', attachment: 'gone.pdf', error: '404' },
+      ] },
+      mockBackups[0],
+    ]);
+    const cards = document.querySelectorAll('#backup-list-container .backup-item-card');
+    const badge = cards[0].querySelector('.pill-danger');
+    expect(badge.textContent).toContain('Incomplete');
+    expect(badge.getAttribute('title')).toBe('Could not read: Assembly');
+    expect(cards[1].textContent).not.toContain('Incomplete');
+  });
+
   it('renders empty state message when no backups exist', () => {
     settingsModule.renderBackupsList([]);
 

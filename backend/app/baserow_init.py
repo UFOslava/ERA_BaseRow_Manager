@@ -357,7 +357,7 @@ def mask_token(token: str) -> str:
 
 
 def mask_email(email: str) -> str:
-    """Masks an email showing first char of user and domain, e.g. U•••••••@hotmail.com."""
+    """Masks an email showing first char of user and domain, e.g. a•••••••@example.com."""
     if not email or not str(email).strip():
         return ""
     e = str(email).strip()
