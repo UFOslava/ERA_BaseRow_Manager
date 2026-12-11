@@ -1589,7 +1589,8 @@ def test_resolve_backup_tables_uses_configured_ids_without_network(monkeypatch):
         tables = resolve_backup_tables()["tables"]
     assert tables["BOM"] == {"id": "9001", "env_var": "BASEROW_TABLE_BOM"}
     assert tables["Assembly"]["id"] == "701"  # built-in default
-    assert len(tables) == 9
+    assert len(tables) == 10
+    assert "Approved Manufacturers" in tables
 
 
 def test_create_backup_never_logs_in_as_admin(mock_schema, monkeypatch):
@@ -1744,3 +1745,13 @@ def test_scheduler_retries_an_incomplete_daily_backup_after_an_hour():
         assert daemon.run_once(_evening()) is False   # 5 minutes later: waits
         assert daemon.run_once(_evening()) is True    # an hour later: retries
     assert mock_create.call_count == 2
+
+
+def test_unconfigured_optional_table_is_skipped_without_marking_incomplete(monkeypatch):
+    monkeypatch.delenv("BASEROW_TABLE_APPROVED_MANUFACTURERS", raising=False)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        with patch("app.backup_manager.get_backups_dir", return_value=tmpdir), \
+             patch("app.backup_manager.fetch_all_table_rows", return_value=[]):
+            manifest = create_backup(api_url="http://localhost:7070", token="t")
+    assert manifest["complete"] is True
+    assert "Approved Manufacturers" not in manifest["metrics"]["table_row_counts"]

@@ -550,7 +550,33 @@ body {
 mark {
   background: rgba(197, 160, 89, 0.3);
   color: #ffffff;
-  padding: 0 3px;
+  padding: 0 1px;
+  border-radius: 2px;
+}
+
+/* Search: field that matched when it is not the description or PN */
+.search-hit-field {
+  margin-left: 0.6rem;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* Search: matches hidden by category/state/structure filters */
+.search-hidden-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 0.5rem 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--color-gold);
+  border-radius: 6px;
+  color: var(--color-gold);
+  font-size: 0.85rem;
 }
 
 /* Item Details Layout */

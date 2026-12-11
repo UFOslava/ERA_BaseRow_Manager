@@ -255,7 +255,9 @@ def create_backup(
     for table_name, table_info in schema.get("tables", {}).items():
         table_id = table_info.get("id")
         if not table_id:
-            backup_errors.append({"table": table_name, "error": f"No table id configured ({table_info.get('env_var')})."})
+            # Optional tables without a built-in id (e.g. Approved Manufacturers before the
+            # QI-001 migration) are skipped: the app cannot use them either until configured.
+            logger.info(f"Backup skips '{table_name}': no table id configured ({table_info.get('env_var')}).")
             continue
         try:
             rows = fetch_all_table_rows(api_url, headers, str(table_id))

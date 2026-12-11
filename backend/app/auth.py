@@ -58,6 +58,7 @@ ROUTE_ROLES: Dict[Tuple[str, str], str] = {
     ("POST", "/api/bom/items/<int:item_id>/recategorize"): E,
     ("POST", "/api/bom/items/<int:item_id>/duplicate"): E,
     ("POST", "/api/bom/items/<int:item_id>/revision"): E,
+    ("GET", "/api/bom/items/<int:item_id>/revision-assessment"): V,
     ("GET", "/api/bom/scan-status"): V,
     ("GET", "/api/bom/rules"): V,
     ("GET", "/api/bom/states"): V,
@@ -141,7 +142,8 @@ VIEWER_TOOLS = {
     "get_where_used", "audit_bom_balance", "get_work_instructions", "get_inventory_summary",
     "list_pn_categories", "list_item_lifecycle_states", "list_manufacturers_and_suppliers",
     "list_manufacturers", "list_suppliers", "list_contacts", "list_item_files", "download_item_file",
-    "list_changes", "list_backups", "list_problem_definitions", "find_bom_problems",
+    "list_changes", "list_backups", "list_approved_manufacturers", "get_revision_assessment",
+    "list_problem_definitions", "find_bom_problems",
 }
 EDITOR_TOOLS = {
     "create_item", "update_item", "create_item_revision", "create_bom_edge", "delete_bom_edge",
@@ -149,6 +151,7 @@ EDITOR_TOOLS = {
     "update_manufacturer", "delete_manufacturer", "create_supplier", "update_supplier",
     "delete_supplier", "create_contact", "update_contact", "delete_contact", "upload_item_file",
     "remove_item_file", "upload_directory_logo", "create_backup",
+    "add_approved_manufacturer", "update_approved_manufacturer",
     "revert_change",   # editors may revert only their own changes; see mcp_tool_denial()
 }
 ADMIN_TOOLS = {"restore_backup"}
