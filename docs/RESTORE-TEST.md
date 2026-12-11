@@ -1,5 +1,25 @@
 # Restore test runbook
 
+## Result of the first real restore test (11 Dec 2026)
+
+The pre-QI-001 milestone backup (`backup_2026-12-11_10-59-00_milestone_pre_qi001`) was
+restored into a sandbox Baserow with the live table structure. The repeatable version of the
+test is in `scripts/restore-sandbox/`.
+
+- **First attempt failed:** every BOM and Assembly row and part of Assembly Instructions was
+  rejected (select values sent as dicts, read-only formula, autonumber and uuid fields sent
+  back). Fixed in PR 21.
+- **Second attempt, with the fix:** all 1,284 rows in 9 tables, all links (0 unresolved) and
+  676 of 684 attachments came back and match the backup field by field. It took 30 minutes.
+- **8 attachments (7 PDFs, 1 PNG on BOM rows 64, 84, 85, 87, 88, 89, 106, 119) are in no
+  backup,** including the three full archives from September. They were already missing from
+  disk when backups started, so these backups cannot bring them back.
+- Restored files kept their bytes but lost their readable names (Baserow showed the storage
+  name). Fixed in PR 21: restore now keeps `visible_name`.
+- Not in any backup: the tables behind the BOM fields Order Items, PCB, Purchase UoM,
+  Consumption UoM, Assembly's Measurement UoM and Suppliers' Odrers. An in-place restore keeps
+  those links (the tables are untouched); a rebuild on a fresh Baserow would lose them.
+
 A backup only counts once it has been restored and checked. This runbook restores a real
 backup into a **scratch copy** of the ERA database and checks that rows, links, attachments
 and the audit log survived. Do it once now, then after any change to `backup_manager.py`,

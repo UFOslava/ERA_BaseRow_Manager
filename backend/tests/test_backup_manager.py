@@ -1021,13 +1021,10 @@ def test_restore_backup_incremental_attachment_restoration(mock_schema):
         row_patch_calls = [c for c in patch_calls if "/api/database/rows/table/508/777/" in c["url"]]
         assert len(row_patch_calls) == 1
         assert "Image" in row_patch_calls[0]["json"]
+        # The new storage name, with the name people saw kept as visible_name.
         assert row_patch_calls[0]["json"]["Image"] == [{
-            "size": len(blob_bytes),
-            "mime_type": "image/png",
-            "is_image": True,
-            "url": "http://baserow/media/user_files/new_circuit.png",
             "name": "new_circuit.png",
-            "original_name": "circuit.png"
+            "visible_name": "circuit.png"
         }]
 
         # (d) no dangling old URL was written

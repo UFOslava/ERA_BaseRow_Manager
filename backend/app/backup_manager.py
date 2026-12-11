@@ -1033,7 +1033,12 @@ def restore_backup(backup_id: str, api_url: str = None, token: str = None) -> di
                         )
                         if upload_resp.status_code in (200, 201):
                             file_obj = upload_resp.json()
-                            uploaded_files.append(file_obj)
+                            # Keep the name people see (e.g. "Datasheet.pdf"); without it Baserow
+                            # shows the new storage name of the uploaded copy.
+                            uploaded_files.append({
+                                "name": file_obj.get("name"),
+                                "visible_name": f_item.get("visible_name") or file_obj.get("original_name") or upload_name,
+                            })
                         else:
                             logger.warning(f"Upload failed for {upload_name} in table '{tname}': {upload_resp.status_code} {upload_resp.text}")
                     except Exception as e:
