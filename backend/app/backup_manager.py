@@ -680,6 +680,64 @@ def fetch_link_targets(api_url: str, auth_headers: dict, table_id, table_names_b
         return None
 
 
+# Field types Baserow computes or sets itself; sending them back on row create fails or is ignored.
+READ_ONLY_FIELD_TYPES = {
+    "formula", "lookup", "count", "rollup", "autonumber", "uuid", "created_on", "last_modified",
+    "created_by", "last_modified_by", "password",
+}
+
+
+def fetch_field_types(api_url: str, auth_headers: dict, table_id) -> dict:
+    """{field_name: field_type} of a live table, or None when the field list cannot be read."""
+    try:
+        resp = requests.get(f"{api_url}/api/database/fields/table/{table_id}/", headers=auth_headers, timeout=10)
+        if resp.status_code != 200:
+            return None
+        return {f.get("name"): f.get("type") for f in resp.json() if isinstance(f, dict)}
+    except Exception:
+        return None
+
+
+def split_row_for_restore(row: dict, field_types: dict = None):
+    """
+    Splits an archived row into (plain values, link fields, attachment fields) for restore.
+    With the live field types known, select values are sent by their option text (option ids
+    differ between Baserow instances and a select dict is rejected), multiple selects as a list
+    of option texts, and read-only fields are dropped. Unknown columns fall back to the shape
+    of the value.
+    """
+    plain, links, files = {}, {}, {}
+    field_types = field_types or {}
+    for col, val in row.items():
+        if col in ("id", "order", "Full PN", "Search helper", "Search Helper"):
+            continue  # Read-only / auto-calculated
+        ftype = field_types.get(col)
+        if ftype in READ_ONLY_FIELD_TYPES:
+            continue
+        if ftype == "single_select":
+            plain[col] = val.get("value") if isinstance(val, dict) else val
+        elif ftype == "multiple_select":
+            plain[col] = [o.get("value") if isinstance(o, dict) else o for o in (val or [])]
+        elif ftype == "link_row":
+            if val:
+                links[col] = val
+        elif ftype == "file":
+            if val and is_attachment_field(val):
+                files[col] = val
+        elif ftype is not None:
+            plain[col] = val
+        # Unknown column: decide by the shape of the value.
+        elif isinstance(val, list) and val and isinstance(val[0], dict) and "id" in val[0] and "value" in val[0]:
+            links[col] = val
+        elif is_attachment_field(val):
+            files[col] = val
+        elif isinstance(val, dict) and "id" in val and "value" in val:
+            plain[col] = val.get("value")
+        else:
+            plain[col] = val
+    return plain, links, files
+
+
 def restore_backup(backup_id: str, api_url: str = None, token: str = None) -> dict:
     """
     Safe in-place restore:
@@ -813,23 +871,10 @@ def restore_backup(backup_id: str, api_url: str = None, token: str = None) -> di
                 logger.warning(f"Error clearing rows in live table '{tname}': {e}")
 
             # Insert rows from backup
+            field_types = fetch_field_types(api_url, headers, live_table_id)
             for row in rows:
                 old_id = row.get("id")
-                cleaned_row = {}
-                second_pass_row = {}
-                attachment_fields_row = {}
-
-                for col, val in row.items():
-                    if col in ("id", "order", "Full PN", "Search helper", "Search Helper"):
-                        continue # Read-only / auto-calculated
-                    
-                    # Check if value is a linked relation list
-                    if isinstance(val, list) and val and isinstance(val[0], dict) and "id" in val[0] and "value" in val[0]:
-                        second_pass_row[col] = val
-                    elif is_attachment_field(val):
-                        attachment_fields_row[col] = val
-                    else:
-                        cleaned_row[col] = val
+                cleaned_row, second_pass_row, attachment_fields_row = split_row_for_restore(row, field_types)
 
                 try:
                     create_resp = requests.post(
