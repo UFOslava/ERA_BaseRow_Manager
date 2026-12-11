@@ -143,6 +143,7 @@ VIEWER_TOOLS = {
     "list_pn_categories", "list_item_lifecycle_states", "list_manufacturers_and_suppliers",
     "list_manufacturers", "list_suppliers", "list_contacts", "list_item_files", "download_item_file",
     "list_changes", "list_backups", "list_approved_manufacturers", "get_revision_assessment",
+    "list_problem_definitions", "find_bom_problems",
 }
 EDITOR_TOOLS = {
     "create_item", "update_item", "create_item_revision", "create_bom_edge", "delete_bom_edge",

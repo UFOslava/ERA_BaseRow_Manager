@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from collections import defaultdict
 from dotenv import load_dotenv
 from PIL import Image as PILImage
+from app.item_search import search_rows, value_text
 
 from app.qi_rules import (
     DISPOSITION_OPTIONS,
@@ -228,7 +229,81 @@ def _lifecycle_state_rank(state_str: str) -> int:
     return 5
 
 
-def evaluate_condition(row, condition, is_in_assembly=False, has_children=False, bom_equilibrium=True, has_all_images=True, has_stale_revision=False):
+# Placeholder manufacturer rows ("TBD", "TBD (Wheels)", ...): linked, but not a real manufacturer.
+PLACEHOLDER_MANUFACTURER_NAMES = ("tbd", "unknown", "n/a", "na", "?", "-")
+
+
+def is_placeholder_manufacturer(name) -> bool:
+    s = str(name or "").strip().lower()
+    return s in PLACEHOLDER_MANUFACTURER_NAMES or s.startswith("tbd")
+
+
+def _plain_text(value) -> str:
+    if isinstance(value, dict):
+        value = value.get("value", "")
+    elif isinstance(value, list):
+        value = ", ".join(str(x.get("value") if isinstance(x, dict) else x) for x in value)
+    return str(value or "").strip()
+
+
+def item_computed_fields(row: dict) -> tuple:
+    """
+    Per-item facts the problem rules can test that are not plain Baserow columns.
+    Returns (fields, notes): fields maps a rule field name to "true"/"false" or a string;
+    notes maps a field name to a human-readable reason shown next to a problem.
+    """
+    links = row.get("Manufacturer") or []
+    if not isinstance(links, list):
+        links = [links]
+    names = [(_plain_text(l) if isinstance(l, dict) else str(l)) for l in links]
+    real = [n for n in names if n and not is_placeholder_manufacturer(n)]
+    placeholders = [n for n in names if n and is_placeholder_manufacturer(n)]
+    mpn = _plain_text(row.get("External Part Number") if row.get("External Part Number") is not None else row.get("External PN"))
+    source = _plain_text(row.get("Source URL") if row.get("Source URL") is not None else row.get("Source Link"))
+    pn = str(row.get("Part Number") or "").strip()
+    state_rank = _lifecycle_state_rank(_extract_lifecycle_state(row))
+
+    if real:
+        mfg_note = ""
+    elif placeholders:
+        mfg_note = f"placeholder manufacturer ({', '.join(placeholders)})"
+    elif mpn or source:
+        mfg_note = "MPN " + mpn + " but no manufacturer" if mpn else "source link but no manufacturer"
+    else:
+        mfg_note = "no manufacturer"
+
+    def b(v):
+        return "true" if v else "false"
+
+    fields = {
+        "has_manufacturer": b(real),
+        "has_placeholder_manufacturer": b(placeholders),
+        "has_sourcing_info": b(mpn or source),
+        "pn_prefix": pn[:2] if len(pn) >= 2 and pn[:2].isdigit() else "",
+        # EOL or Do Not Use (Discard): data gaps on these are not worth fixing.
+        "is_retired": b(state_rank in (3, 4)),
+    }
+    notes = {
+        "has_manufacturer": mfg_note,
+        "has_placeholder_manufacturer": mfg_note,
+        "has_sourcing_info": mfg_note,
+    }
+    return fields, notes
+
+
+def rule_fields(condition) -> list:
+    """Every field an (AND/OR nested) rule refers to, in order."""
+    if not isinstance(condition, dict):
+        return []
+    if "type" in condition:
+        out = []
+        for c in condition.get("conditions", []) or []:
+            out.extend(rule_fields(c))
+        return out
+    return [condition.get("field")] if condition.get("field") else []
+
+
+def evaluate_condition(row, condition, is_in_assembly=False, has_children=False, bom_equilibrium=True, has_all_images=True, has_stale_revision=False, computed=None):
     # If it is a logical group (AND/OR)
     if "type" in condition:
         logical_type = condition["type"].upper() # "AND" or "OR"
@@ -236,9 +311,9 @@ def evaluate_condition(row, condition, is_in_assembly=False, has_children=False,
         if not sub_conditions:
             return True
         if logical_type == "AND":
-            return all(evaluate_condition(row, c, is_in_assembly, has_children, bom_equilibrium, has_all_images, has_stale_revision) for c in sub_conditions)
+            return all(evaluate_condition(row, c, is_in_assembly, has_children, bom_equilibrium, has_all_images, has_stale_revision, computed) for c in sub_conditions)
         elif logical_type == "OR":
-            return any(evaluate_condition(row, c, is_in_assembly, has_children, bom_equilibrium, has_all_images, has_stale_revision) for c in sub_conditions)
+            return any(evaluate_condition(row, c, is_in_assembly, has_children, bom_equilibrium, has_all_images, has_stale_revision, computed) for c in sub_conditions)
         return True
     
     # It is an atomic condition: { "field": "...", "operator": "...", "value": "..." }
@@ -246,8 +321,13 @@ def evaluate_condition(row, condition, is_in_assembly=False, has_children=False,
     operator = condition.get("operator")
     expected_value = condition.get("value")
     
+    if computed is None:
+        computed = item_computed_fields(row)[0]
+
     # Get actual value
-    if field == "is_in_assembly":
+    if field in computed:
+        actual_value = computed[field]
+    elif field == "is_in_assembly":
         val = row.get("is_in_assembly", is_in_assembly)
         actual_value = str(val).lower() # "true" or "false"
     elif field == "has_children":
@@ -378,352 +458,461 @@ def compute_next_revision(items, part_number, src_item=None):
     return validate_revision(next_revision_after(pn_revisions(items, part_number, src_item) or ["A"]))
 
 class ProblemScanner:
-    def __init__(self):
+    """
+    The BOM problems finder. Each problem definition is a rule (nested AND/OR conditions on item
+    fields and on computed facts such as BOM equilibrium or a missing manufacturer); every item
+    that matches a rule gets that problem. Results are cached until the next write resets them.
+
+    Definitions ship as defaults in app/problem_definitions.json. Edits made in Settings are kept
+    in the data volume (ERA_DATA_DIR, or /app/data in the container), so they survive a redeploy;
+    a default added in a later release still appears unless it was deleted in Settings.
+    """
+
+    def __init__(self, data_dir=None):
         self.status = "pending"  # "pending", "running", "completed", "failed"
-        self.problems = {}  # part_id -> list of problem strings
+        self.problems = {}  # part_id -> list of problem names
+        self.details = {}  # part_id -> list of {"id", "name", "detail"}
+        self.last_scan_at = None  # epoch seconds of the last completed scan
+        self.last_error = None
         self._lock = threading.Lock()
-        self.definitions_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "problem_definitions.json")
+        self._done = threading.Event()
+        self._done.set()
+        self._generation = 0  # bumped by reset(); a scan started before a reset is discarded
+        self.defaults_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "problem_definitions.json")
+        if data_dir is None:
+            data_dir = os.getenv("ERA_DATA_DIR") or ("/app/data" if os.path.isdir("/app/data") else "")
+        self.user_path = os.path.join(data_dir, "problem_definitions.json") if data_dir else ""
+        # Where Settings saves. Without a data dir that is the shipped file itself (local dev).
+        self.definitions_path = self.user_path or self.defaults_path
         self.thread = None
+
+    # ------------------------------------------------------------------ definitions
+    @staticmethod
+    def _read_json(path):
+        if path and os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        return None
+
+    def load_defaults(self):
+        try:
+            data = self._read_json(self.defaults_path)
+            return data if isinstance(data, list) else []
+        except Exception as e:
+            logger.error(f"Error loading default problem definitions: {e}", exc_info=True)
+            return []
+
+    def _uses_overlay(self):
+        return bool(self.user_path) and self.definitions_path == self.user_path
 
     def load_definitions(self):
         try:
-            if os.path.exists(self.definitions_path):
-                with open(self.definitions_path, "r", encoding="utf-8") as f:
-                    return json.load(f)
+            if not self._uses_overlay():
+                data = self._read_json(self.definitions_path)
+                return data if isinstance(data, list) else []
+            defaults = self.load_defaults()
+            saved = self._read_json(self.user_path)
+            if saved is None:
+                return defaults
+            if isinstance(saved, list):
+                definitions, removed = saved, []
+            else:
+                definitions = list(saved.get("definitions") or [])
+                removed = saved.get("removed_defaults") or []
+            have = {d.get("id") for d in definitions if isinstance(d, dict)}
+            for d in defaults:
+                if d.get("id") not in have and d.get("id") not in removed:
+                    definitions.append(d)
+            return definitions
         except Exception as e:
             logger.error(f"Error loading problem definitions: {e}", exc_info=True)
         return []
 
     def save_definitions(self, definitions):
         try:
+            if not isinstance(definitions, list):
+                return False
+            if self._uses_overlay():
+                saved_ids = {d.get("id") for d in definitions if isinstance(d, dict)}
+                removed = [d.get("id") for d in self.load_defaults() if d.get("id") not in saved_ids]
+                payload = {"definitions": definitions, "removed_defaults": removed}
+            else:
+                payload = definitions
             with open(self.definitions_path, "w", encoding="utf-8") as f:
-                json.dump(definitions, f, indent=2)
+                json.dump(payload, f, indent=2)
             return True
         except Exception as e:
             logger.error(f"Error saving problem definitions: {e}", exc_info=True)
             return False
 
+    # ------------------------------------------------------------------ scanning
     def start_scan(self, client):
         with self._lock:
             if self.status == "running":
                 return
             self.status = "running"
-            
+            self._done.clear()
+            generation = self._generation
+
         def run():
             try:
-                # Simulate a delay
-                time.sleep(5)
-                
-                definitions = self.load_definitions()
-                
-                # Fetch fresh data
-                bom_rows = client._get_all_rows(client.table_bom)
-                assembly_rows = client._get_all_rows(client.table_assembly)
-                instruction_rows = client._get_all_rows(client.table_instructions)
-                
-                bom_map = {r["id"]: r for r in bom_rows}
-
-                # Identify child IDs and parent IDs in Assembly
-                child_ids = set()
-                parent_ids = set()
-                parent_to_children = {}
-                edge_to_child = {}
-                for edge in assembly_rows:
-                    cid = link_id(edge.get("Contains"))
-                    pid_val = link_id(edge.get("Item"))
-                    if cid:
-                        child_ids.add(cid)
-                    if pid_val:
-                        parent_ids.add(pid_val)
-                    if edge.get("id") is not None and cid is not None:
-                        edge_to_child[int(edge["id"])] = cid
-                    if pid_val and cid:
-                        parent_to_children.setdefault(pid_val, []).append(
-                            {"child_id": cid, "quantity": edge_quantity(edge), "edge_id": edge.get("id")}
-                        )
-
-                # Pre-compute current revision by Part Number
-                pn_to_rows = defaultdict(list)
-                for r in bom_rows:
-                    pn = r.get("Part Number")
-                    if pn:
-                        pn_to_rows[str(pn).strip().lower()].append(r)
-
-                current_row_by_pn = {}
-                for pn, rows in pn_to_rows.items():
-                    current_row_by_pn[pn] = min(rows, key=lambda it: _lifecycle_state_rank(_extract_lifecycle_state(it)))
-
-                # Group instruction steps by parent and set_index
-                parent_to_instruction_sets = {}
-                items_with_instructions = set()
-                for row_inst in instruction_rows:
-                    p_link = row_inst.get("Parent Item")
-                    if p_link and isinstance(p_link, list) and len(p_link) > 0:
-                        p_val = p_link[0]
-                        p_id = p_val["id"] if isinstance(p_val, dict) else p_val
-                        if p_id:
-                            items_with_instructions.add(p_id)
-                            s_idx = row_inst.get("Set Index") or 1
-                            try:
-                                s_idx = int(s_idx)
-                            except (ValueError, TypeError):
-                                s_idx = 1
-                            if p_id not in parent_to_instruction_sets:
-                                parent_to_instruction_sets[p_id] = {}
-                            if s_idx not in parent_to_instruction_sets[p_id]:
-                                parent_to_instruction_sets[p_id][s_idx] = []
-                            parent_to_instruction_sets[p_id][s_idx].append(row_inst)
-
-                new_problems = {}
-                for row in bom_rows:
-                    pid = row["id"]
-                    row_problems = []
-                    is_in_assembly = pid in child_ids
-                    has_children = pid in parent_ids
-
-                    sets_dict = parent_to_instruction_sets.get(pid, {})
-                    num_sets = len(sets_dict)
-
-                    required_totals = {}
-                    assembly_nodes = set()
-
-                    if has_children:
-                        def traverse(current_id, current_multiplier, visited):
-                            if current_id in visited:
-                                return
-                            visited.add(current_id)
-                            assembly_nodes.add(current_id)
-                            rels = parent_to_children.get(current_id, [])
-                            for rel in rels:
-                                cid = rel["child_id"]
-                                qty = rel["quantity"] * current_multiplier
-                                child_part = bom_map.get(cid, {})
-                                is_blackbox = bool(child_part.get("Blackbox", False))
-                                has_inst = cid in items_with_instructions
-                                child_has_children = bool(parent_to_children.get(cid))
-                                if child_has_children and not is_blackbox and not has_inst:
-                                    traverse(cid, qty, visited | {current_id})
-                                else:
-                                    required_totals[cid] = required_totals.get(cid, 0) + qty
-
-                        traverse(pid, 1, set())
-
-                        # Compute stale revision references for this parent assembly
-                        stale_targets = []
-                        for node in assembly_nodes:
-                            # 1. Check BOM edges from this node
-                            for rel in parent_to_children.get(node, []):
-                                cid = rel["child_id"]
-                                cp = bom_map.get(cid, {})
-                                cpn = str(cp.get("Part Number") or "").strip().lower()
-                                if cpn and cpn in current_row_by_pn:
-                                    curr_row = current_row_by_pn[cpn]
-                                    if curr_row["id"] != cid:
-                                        c_full = cp.get("Full PN") or (f"{cp.get('Part Number')} Rev.{cp.get('Revision')}" if cp.get("Revision") else cp.get("Part Number"))
-                                        curr_full = curr_row.get("Full PN") or (f"{curr_row.get('Part Number')} Rev.{curr_row.get('Revision')}" if curr_row.get("Revision") else curr_row.get("Part Number"))
-                                        stale_targets.append(f"{c_full} -> current {curr_full}")
-
-                            # 2. Check WI tolls for this node
-                            for s_idx, set_steps in parent_to_instruction_sets.get(node, {}).items():
-                                for s in set_steps:
-                                    tm = s.get("Toll Map")
-                                    if tm:
-                                        for e in parse_toll_map(tm):
-                                            if not e.get("toll", True):
-                                                continue
-                                            raw_item_id = e.get("item_id")
-                                            if raw_item_id is not None and int(raw_item_id) in bom_map:
-                                                tp = bom_map[int(raw_item_id)]
-                                                tpn = str(tp.get("Part Number") or "").strip().lower()
-                                                if tpn and tpn in current_row_by_pn:
-                                                    curr_row = current_row_by_pn[tpn]
-                                                    if curr_row["id"] != int(raw_item_id):
-                                                        t_full = tp.get("Full PN") or (f"{tp.get('Part Number')} Rev.{tp.get('Revision')}" if tp.get("Revision") else tp.get("Part Number"))
-                                                        curr_full = curr_row.get("Full PN") or (f"{curr_row.get('Part Number')} Rev.{curr_row.get('Revision')}" if curr_row.get("Revision") else curr_row.get("Part Number"))
-                                                        stale_targets.append(f"{t_full} -> current {curr_full}")
-                                    elif s.get("Child Item"):
-                                        child = s.get("Child Item")
-                                        if isinstance(child, list):
-                                            is_tolled = s.get("Toll") if s.get("Toll") is not None else True
-                                            if is_tolled:
-                                                for c_ref in child:
-                                                    c_id = c_ref.get("id") if isinstance(c_ref, dict) else c_ref
-                                                    if c_id and int(c_id) in bom_map:
-                                                        tp = bom_map[int(c_id)]
-                                                        tpn = str(tp.get("Part Number") or "").strip().lower()
-                                                        if tpn and tpn in current_row_by_pn:
-                                                            curr_row = current_row_by_pn[tpn]
-                                                            if curr_row["id"] != int(c_id):
-                                                                t_full = tp.get("Full PN") or (f"{tp.get('Part Number')} Rev.{tp.get('Revision')}" if tp.get("Revision") else tp.get("Part Number"))
-                                                                curr_full = curr_row.get("Full PN") or (f"{curr_row.get('Part Number')} Rev.{curr_row.get('Revision')}" if curr_row.get("Revision") else curr_row.get("Part Number"))
-                                                                stale_targets.append(f"{t_full} -> current {curr_full}")
-
-                        stale_revision_targets = list(dict.fromkeys(stale_targets))
-                        has_stale_revision = len(stale_revision_targets) > 0
-                        if has_stale_revision:
-                            logger.info(f"Item {pid} ({row.get('Full PN') or row.get('Part Number')}): stale revision targets: {stale_revision_targets}")
-                    else:
-                        has_stale_revision = False
-                        stale_revision_targets = []
-
-                    if num_sets == 0:
-                        # True by default if no instruction sets exist
-                        bom_equilibrium = True
-                        has_all_images = True
-                    else:
-                        # Index parent's BOM children by Part Number for revision matching
-                        pn_to_bom_children = defaultdict(list)
-                        for cid in required_totals.keys():
-                            c_part = bom_map.get(cid, {})
-                            c_pn = c_part.get("Part Number")
-                            if c_pn:
-                                pn_to_bom_children[str(c_pn).strip().lower()].append(cid)
-                        for k in pn_to_bom_children:
-                            pn_to_bom_children[k].sort(
-                                key=lambda cid: _lifecycle_state_rank(_extract_lifecycle_state(bom_map.get(cid, {})))
-                            )
-
-                        # When 1 or more sets exist, perform OR evaluation across sets
-                        has_all_images = False
-                        bom_equilibrium = False
-
-                        for s_idx, set_steps in sets_dict.items():
-                            # 1) Photos check for this set: at least 1 image per step
-                            set_images_ok = bool(set_steps) and all(
-                                bool(s.get("Photo")) and len(s.get("Photo")) > 0
-                                for s in set_steps
-                            )
-                            if set_images_ok:
-                                has_all_images = True
-
-                            # 2) Equilibrium check for this set
-                            instructed_totals = {}
-                            for s in set_steps:
-                                toll_map_str = s.get("Toll Map")
-                                parsed_entries = parse_toll_map(toll_map_str) if toll_map_str else []
-                                if parsed_entries:
-                                    for entry in parsed_entries:
-                                        if not entry.get("toll", True):
-                                            continue
-                                        raw_item_id = entry.get("item_id")
-                                        edge_id = entry.get("edge_id")
-                                        q_num = float(entry.get("qty", 1.0))
-
-                                        resolved_cid = None
-                                        # a. edge_id
-                                        if edge_id is not None:
-                                            try:
-                                                edge_child = edge_to_child.get(int(edge_id))
-                                                if edge_child in required_totals:
-                                                    resolved_cid = edge_child
-                                            except (ValueError, TypeError):
-                                                pass
-
-                                        # b. item_id
-                                        if resolved_cid is None and raw_item_id is not None:
-                                            try:
-                                                iid = int(raw_item_id)
-                                                if iid in required_totals:
-                                                    resolved_cid = iid
-                                            except (ValueError, TypeError):
-                                                pass
-
-                                        # c. match by Part Number against parent's BOM children
-                                        if resolved_cid is None and raw_item_id is not None:
-                                            try:
-                                                iid = int(raw_item_id)
-                                                raw_part = bom_map.get(iid, {})
-                                                raw_pn = str(raw_part.get("Part Number", "")).strip().lower()
-                                                if raw_pn and raw_pn in pn_to_bom_children:
-                                                    resolved_cid = pn_to_bom_children[raw_pn][0]
-                                            except (ValueError, TypeError):
-                                                pass
-
-                                        if resolved_cid is not None:
-                                            instructed_totals[resolved_cid] = instructed_totals.get(resolved_cid, 0.0) + q_num
-                                        else:
-                                            if raw_item_id is not None:
-                                                try:
-                                                    iid = int(raw_item_id)
-                                                    instructed_totals[iid] = instructed_totals.get(iid, 0.0) + q_num
-                                                except (ValueError, TypeError):
-                                                    pass
-                                elif not toll_map_str:
-                                    child = s.get("Child Item")
-                                    if child and isinstance(child, list):
-                                        qty_fallback = s.get("Quantity") or 1
-                                        try:
-                                            qty_fallback = float(qty_fallback)
-                                        except (ValueError, TypeError):
-                                            qty_fallback = 1.0
-                                        is_tolled = s.get("Toll") if s.get("Toll") is not None else True
-                                        if is_tolled:
-                                            for c_ref in child:
-                                                c_id = c_ref.get("id") if isinstance(c_ref, dict) else c_ref
-                                                if c_id:
-                                                    try:
-                                                        iid = int(c_id)
-                                                        resolved_cid = None
-                                                        if iid in required_totals:
-                                                            resolved_cid = iid
-                                                        else:
-                                                            raw_part = bom_map.get(iid, {})
-                                                            raw_pn = str(raw_part.get("Part Number", "")).strip().lower()
-                                                            if raw_pn and raw_pn in pn_to_bom_children:
-                                                                resolved_cid = pn_to_bom_children[raw_pn][0]
-                                                        target_id = resolved_cid if resolved_cid is not None else iid
-                                                        instructed_totals[target_id] = instructed_totals.get(target_id, 0.0) + qty_fallback
-                                                    except (ValueError, TypeError):
-                                                        pass
-
-                            if required_totals == instructed_totals:
-                                bom_equilibrium = True
-
-                    for definition in definitions:
-                        rule = definition.get("rule")
-                        if rule:
-                            if evaluate_condition(
-                                row,
-                                rule,
-                                is_in_assembly=is_in_assembly,
-                                has_children=has_children,
-                                bom_equilibrium=bom_equilibrium,
-                                has_all_images=has_all_images,
-                                has_stale_revision=has_stale_revision
-                            ):
-                                row_problems.append(definition.get("name", "Unknown Problem"))
-                                
-                    new_problems[pid] = row_problems
-                    
+                problems, details = self.compute(client, self.load_definitions())
                 with self._lock:
-                    self.problems = new_problems
+                    if generation != self._generation:
+                        # Data changed while scanning: these results may be stale.
+                        self.status = "pending"
+                        return
+                    self.problems = problems
+                    self.details = details
+                    self.last_scan_at = time.time()
+                    self.last_error = None
                     self.status = "completed"
             except Exception as e:
                 logger.error(f"Error during problem scan: {e}", exc_info=True)
                 with self._lock:
+                    self.last_error = str(e)
                     self.status = "failed"
-                    
+            finally:
+                self._done.set()
+
         self.thread = threading.Thread(target=run, daemon=True)
         self.thread.start()
 
+    def wait(self, timeout=None) -> bool:
+        """Block until a running scan ends. True when it ended within the timeout."""
+        return self._done.wait(timeout)
+
+    def ensure_results(self, client, refresh=False, timeout=120):
+        """Scan when there are no current results (or refresh=True), wait for it, return the status."""
+        if refresh:
+            self.reset()
+        with self._lock:
+            status = self.status
+        for _ in range(3):  # a write during the scan discards it; try again a couple of times
+            if status in ("pending", "failed"):
+                self.start_scan(client)
+            self.wait(timeout)
+            with self._lock:
+                status = self.status
+            if status != "pending":
+                break
+        return status
+
+    def compute(self, client, definitions):
+        """Evaluate every definition on every item. Returns (problems, details) keyed by item id."""
+
+        # Fetch fresh data
+        bom_rows = client._get_all_rows(client.table_bom)
+        assembly_rows = client._get_all_rows(client.table_assembly)
+        instruction_rows = client._get_all_rows(client.table_instructions)
+
+        bom_map = {r["id"]: r for r in bom_rows}
+
+        # Identify child IDs and parent IDs in Assembly
+        child_ids = set()
+        parent_ids = set()
+        parent_to_children = {}
+        edge_to_child = {}
+        for edge in assembly_rows:
+            cid = link_id(edge.get("Contains"))
+            pid_val = link_id(edge.get("Item"))
+            if cid:
+                child_ids.add(cid)
+            if pid_val:
+                parent_ids.add(pid_val)
+            if edge.get("id") is not None and cid is not None:
+                edge_to_child[int(edge["id"])] = cid
+            if pid_val and cid:
+                parent_to_children.setdefault(pid_val, []).append(
+                    {"child_id": cid, "quantity": edge_quantity(edge), "edge_id": edge.get("id")}
+                )
+
+        # Pre-compute current revision by Part Number
+        pn_to_rows = defaultdict(list)
+        for r in bom_rows:
+            pn = r.get("Part Number")
+            if pn:
+                pn_to_rows[str(pn).strip().lower()].append(r)
+
+        current_row_by_pn = {}
+        for pn, rows in pn_to_rows.items():
+            current_row_by_pn[pn] = min(rows, key=lambda it: _lifecycle_state_rank(_extract_lifecycle_state(it)))
+
+        # Group instruction steps by parent and set_index
+        parent_to_instruction_sets = {}
+        items_with_instructions = set()
+        for row_inst in instruction_rows:
+            p_link = row_inst.get("Parent Item")
+            if p_link and isinstance(p_link, list) and len(p_link) > 0:
+                p_val = p_link[0]
+                p_id = p_val["id"] if isinstance(p_val, dict) else p_val
+                if p_id:
+                    items_with_instructions.add(p_id)
+                    s_idx = row_inst.get("Set Index") or 1
+                    try:
+                        s_idx = int(s_idx)
+                    except (ValueError, TypeError):
+                        s_idx = 1
+                    if p_id not in parent_to_instruction_sets:
+                        parent_to_instruction_sets[p_id] = {}
+                    if s_idx not in parent_to_instruction_sets[p_id]:
+                        parent_to_instruction_sets[p_id][s_idx] = []
+                    parent_to_instruction_sets[p_id][s_idx].append(row_inst)
+
+        new_problems = {}
+        new_details = {}
+        for row in bom_rows:
+            pid = row["id"]
+            row_problems = []
+            is_in_assembly = pid in child_ids
+            has_children = pid in parent_ids
+
+            sets_dict = parent_to_instruction_sets.get(pid, {})
+            num_sets = len(sets_dict)
+
+            required_totals = {}
+            assembly_nodes = set()
+
+            if has_children:
+                def traverse(current_id, current_multiplier, visited):
+                    if current_id in visited:
+                        return
+                    visited.add(current_id)
+                    assembly_nodes.add(current_id)
+                    rels = parent_to_children.get(current_id, [])
+                    for rel in rels:
+                        cid = rel["child_id"]
+                        qty = rel["quantity"] * current_multiplier
+                        child_part = bom_map.get(cid, {})
+                        is_blackbox = bool(child_part.get("Blackbox", False))
+                        has_inst = cid in items_with_instructions
+                        child_has_children = bool(parent_to_children.get(cid))
+                        if child_has_children and not is_blackbox and not has_inst:
+                            traverse(cid, qty, visited | {current_id})
+                        else:
+                            required_totals[cid] = required_totals.get(cid, 0) + qty
+
+                traverse(pid, 1, set())
+
+                # Compute stale revision references for this parent assembly
+                stale_targets = []
+                for node in assembly_nodes:
+                    # 1. Check BOM edges from this node
+                    for rel in parent_to_children.get(node, []):
+                        cid = rel["child_id"]
+                        cp = bom_map.get(cid, {})
+                        cpn = str(cp.get("Part Number") or "").strip().lower()
+                        if cpn and cpn in current_row_by_pn:
+                            curr_row = current_row_by_pn[cpn]
+                            if curr_row["id"] != cid:
+                                c_full = cp.get("Full PN") or (f"{cp.get('Part Number')} Rev.{cp.get('Revision')}" if cp.get("Revision") else cp.get("Part Number"))
+                                curr_full = curr_row.get("Full PN") or (f"{curr_row.get('Part Number')} Rev.{curr_row.get('Revision')}" if curr_row.get("Revision") else curr_row.get("Part Number"))
+                                stale_targets.append(f"{c_full} -> current {curr_full}")
+
+                    # 2. Check WI tolls for this node
+                    for s_idx, set_steps in parent_to_instruction_sets.get(node, {}).items():
+                        for s in set_steps:
+                            tm = s.get("Toll Map")
+                            if tm:
+                                for e in parse_toll_map(tm):
+                                    if not e.get("toll", True):
+                                        continue
+                                    raw_item_id = e.get("item_id")
+                                    if raw_item_id is not None and int(raw_item_id) in bom_map:
+                                        tp = bom_map[int(raw_item_id)]
+                                        tpn = str(tp.get("Part Number") or "").strip().lower()
+                                        if tpn and tpn in current_row_by_pn:
+                                            curr_row = current_row_by_pn[tpn]
+                                            if curr_row["id"] != int(raw_item_id):
+                                                t_full = tp.get("Full PN") or (f"{tp.get('Part Number')} Rev.{tp.get('Revision')}" if tp.get("Revision") else tp.get("Part Number"))
+                                                curr_full = curr_row.get("Full PN") or (f"{curr_row.get('Part Number')} Rev.{curr_row.get('Revision')}" if curr_row.get("Revision") else curr_row.get("Part Number"))
+                                                stale_targets.append(f"{t_full} -> current {curr_full}")
+                            elif s.get("Child Item"):
+                                child = s.get("Child Item")
+                                if isinstance(child, list):
+                                    is_tolled = s.get("Toll") if s.get("Toll") is not None else True
+                                    if is_tolled:
+                                        for c_ref in child:
+                                            c_id = c_ref.get("id") if isinstance(c_ref, dict) else c_ref
+                                            if c_id and int(c_id) in bom_map:
+                                                tp = bom_map[int(c_id)]
+                                                tpn = str(tp.get("Part Number") or "").strip().lower()
+                                                if tpn and tpn in current_row_by_pn:
+                                                    curr_row = current_row_by_pn[tpn]
+                                                    if curr_row["id"] != int(c_id):
+                                                        t_full = tp.get("Full PN") or (f"{tp.get('Part Number')} Rev.{tp.get('Revision')}" if tp.get("Revision") else tp.get("Part Number"))
+                                                        curr_full = curr_row.get("Full PN") or (f"{curr_row.get('Part Number')} Rev.{curr_row.get('Revision')}" if curr_row.get("Revision") else curr_row.get("Part Number"))
+                                                        stale_targets.append(f"{t_full} -> current {curr_full}")
+
+                stale_revision_targets = list(dict.fromkeys(stale_targets))
+                has_stale_revision = len(stale_revision_targets) > 0
+                if has_stale_revision:
+                    logger.info(f"Item {pid} ({row.get('Full PN') or row.get('Part Number')}): stale revision targets: {stale_revision_targets}")
+            else:
+                has_stale_revision = False
+                stale_revision_targets = []
+
+            if num_sets == 0:
+                # True by default if no instruction sets exist
+                bom_equilibrium = True
+                has_all_images = True
+            else:
+                # Index parent's BOM children by Part Number for revision matching
+                pn_to_bom_children = defaultdict(list)
+                for cid in required_totals.keys():
+                    c_part = bom_map.get(cid, {})
+                    c_pn = c_part.get("Part Number")
+                    if c_pn:
+                        pn_to_bom_children[str(c_pn).strip().lower()].append(cid)
+                for k in pn_to_bom_children:
+                    pn_to_bom_children[k].sort(
+                        key=lambda cid: _lifecycle_state_rank(_extract_lifecycle_state(bom_map.get(cid, {})))
+                    )
+
+                # When 1 or more sets exist, perform OR evaluation across sets
+                has_all_images = False
+                bom_equilibrium = False
+
+                for s_idx, set_steps in sets_dict.items():
+                    # 1) Photos check for this set: at least 1 image per step
+                    set_images_ok = bool(set_steps) and all(
+                        bool(s.get("Photo")) and len(s.get("Photo")) > 0
+                        for s in set_steps
+                    )
+                    if set_images_ok:
+                        has_all_images = True
+
+                    # 2) Equilibrium check for this set
+                    instructed_totals = {}
+                    for s in set_steps:
+                        toll_map_str = s.get("Toll Map")
+                        parsed_entries = parse_toll_map(toll_map_str) if toll_map_str else []
+                        if parsed_entries:
+                            for entry in parsed_entries:
+                                if not entry.get("toll", True):
+                                    continue
+                                raw_item_id = entry.get("item_id")
+                                edge_id = entry.get("edge_id")
+                                q_num = float(entry.get("qty", 1.0))
+
+                                resolved_cid = None
+                                # a. edge_id
+                                if edge_id is not None:
+                                    try:
+                                        edge_child = edge_to_child.get(int(edge_id))
+                                        if edge_child in required_totals:
+                                            resolved_cid = edge_child
+                                    except (ValueError, TypeError):
+                                        pass
+
+                                # b. item_id
+                                if resolved_cid is None and raw_item_id is not None:
+                                    try:
+                                        iid = int(raw_item_id)
+                                        if iid in required_totals:
+                                            resolved_cid = iid
+                                    except (ValueError, TypeError):
+                                        pass
+
+                                # c. match by Part Number against parent's BOM children
+                                if resolved_cid is None and raw_item_id is not None:
+                                    try:
+                                        iid = int(raw_item_id)
+                                        raw_part = bom_map.get(iid, {})
+                                        raw_pn = str(raw_part.get("Part Number", "")).strip().lower()
+                                        if raw_pn and raw_pn in pn_to_bom_children:
+                                            resolved_cid = pn_to_bom_children[raw_pn][0]
+                                    except (ValueError, TypeError):
+                                        pass
+
+                                if resolved_cid is not None:
+                                    instructed_totals[resolved_cid] = instructed_totals.get(resolved_cid, 0.0) + q_num
+                                else:
+                                    if raw_item_id is not None:
+                                        try:
+                                            iid = int(raw_item_id)
+                                            instructed_totals[iid] = instructed_totals.get(iid, 0.0) + q_num
+                                        except (ValueError, TypeError):
+                                            pass
+                        elif not toll_map_str:
+                            child = s.get("Child Item")
+                            if child and isinstance(child, list):
+                                qty_fallback = s.get("Quantity") or 1
+                                try:
+                                    qty_fallback = float(qty_fallback)
+                                except (ValueError, TypeError):
+                                    qty_fallback = 1.0
+                                is_tolled = s.get("Toll") if s.get("Toll") is not None else True
+                                if is_tolled:
+                                    for c_ref in child:
+                                        c_id = c_ref.get("id") if isinstance(c_ref, dict) else c_ref
+                                        if c_id:
+                                            try:
+                                                iid = int(c_id)
+                                                resolved_cid = None
+                                                if iid in required_totals:
+                                                    resolved_cid = iid
+                                                else:
+                                                    raw_part = bom_map.get(iid, {})
+                                                    raw_pn = str(raw_part.get("Part Number", "")).strip().lower()
+                                                    if raw_pn and raw_pn in pn_to_bom_children:
+                                                        resolved_cid = pn_to_bom_children[raw_pn][0]
+                                                target_id = resolved_cid if resolved_cid is not None else iid
+                                                instructed_totals[target_id] = instructed_totals.get(target_id, 0.0) + qty_fallback
+                                            except (ValueError, TypeError):
+                                                pass
+
+                    if required_totals == instructed_totals:
+                        bom_equilibrium = True
+
+            computed, notes = item_computed_fields(row)
+            notes["has_stale_revision"] = "; ".join(stale_revision_targets)
+            row_details = []
+            for definition in definitions:
+                rule = definition.get("rule")
+                if rule:
+                    if evaluate_condition(
+                        row,
+                        rule,
+                        is_in_assembly=is_in_assembly,
+                        has_children=has_children,
+                        bom_equilibrium=bom_equilibrium,
+                        has_all_images=has_all_images,
+                        has_stale_revision=has_stale_revision,
+                        computed=computed,
+                    ):
+                        name = definition.get("name", "Unknown Problem")
+                        row_problems.append(name)
+                        detail = next((notes[f] for f in rule_fields(rule) if notes.get(f)), "")
+                        row_details.append({"id": definition.get("id"), "name": name, "detail": detail})
+
+            new_problems[pid] = row_problems
+            if row_details:
+                new_details[pid] = row_details
+
+        return new_problems, new_details
+
     def reset(self):
         with self._lock:
-            self.status = "pending"
+            self._generation += 1
+            if self.status != "running":
+                self.status = "pending"
             self.problems = {}
+            self.details = {}
 
     def get_problem_count(self, definition_id):
         definitions = self.load_definitions()
         definition = next((d for d in definitions if d.get("id") == definition_id), None)
         if not definition:
             return None, "not_found"
-            
+
         with self._lock:
             status = self.status
             problems_cache = self.problems
-            
+
         if status == "running" or status == "pending":
             return None, status
-            
+
         name = definition.get("name")
         count = 0
         for p_list in problems_cache.values():
@@ -1639,6 +1828,8 @@ class BaserowClient:
                 "search_helper": row.get("Search helper") or row.get("Search Helper", ""),
                 "external_pn": row.get("External PN") or row.get("External Part Number", ""),
                 "notes": row.get("Notes", ""),
+                "full_pn": value_text(row.get("Full PN")),
+                "manufacturer": value_text(row.get("Manufacturer")),
                 "state": row_state,
                 "pn_tag": self.get_pn_tag(row.get("Part Number")),
                 "has_children": row_id in parent_ids,
@@ -1867,6 +2058,8 @@ class BaserowClient:
                 "search_helper": part.get("Search helper") or part.get("Search Helper", ""),
                 "external_pn": part.get("External PN") or part.get("External Part Number", ""),
                 "notes": part.get("Notes", ""),
+                "full_pn": value_text(part.get("Full PN")),
+                "manufacturer": value_text(part.get("Manufacturer")),
                 "state": state_val,
                 "problems_count": problems_count,
                 "pn_tag": self.get_pn_tag(part.get("Part Number")),
@@ -2221,10 +2414,13 @@ class BaserowClient:
         item["Purchase Kit"] = bool(item.get("Purchase Kit", False))
 
         problems = []
+        problem_details = []
         if self.scanner.status == "completed":
             problems = self.scanner.problems.get(item_id, [])
+            problem_details = self.scanner.details.get(item_id, [])
 
         item["problems"] = problems
+        item["problem_details"] = problem_details
 
         # Collect the neighbour BOM IDs we actually need from the filtered edges
         neighbour_ids = set()
@@ -2346,19 +2542,15 @@ class BaserowClient:
         return self._get_all_rows(self.table_bom)
 
     def search_items(self, query: str, limit: int = 200):
-        """Search BOM items using Baserow's native full-text search.
-        Returns at most `limit` rows (capped at 200, Baserow's page max).
-        Never paginates — one request, fast."""
-        capped = min(max(1, limit), 200)
-        url = f"{self.api_url}/api/database/rows/table/{self.table_bom}/"
-        params = {
-            "user_field_names": "true",
-            "size": capped,
-            "search": query,
-        }
-        response = self._request("GET", url, headers=self.headers, params=params, timeout=15)
-        response.raise_for_status()
-        return response.json().get("results", [])
+        """Search BOM items by substring on every text field, manufacturer
+        names included, ignoring case and dividers ("4000057" finds
+        "40-00057"). Every query word must match. Best matches first (exact
+        PN / MPN hits, then PN prefix), at most `limit` rows.
+
+        Baserow's own ?search= was used before; its full-text mode matches
+        whole words only and skipped link fields, so it missed items.
+        See app/item_search.py."""
+        return search_rows(self.get_items(), query, limit=limit)
 
     def update_item(self, item_id, data):
         """Updates an item in the BOM table."""

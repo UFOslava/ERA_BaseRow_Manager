@@ -2,79 +2,38 @@ import { escapeHtml } from './escape.js';
 import { openRevisionDialog } from './revision-dialog.js';
 import { canonicalStateName, lookupByState } from './states.js';
 import { fetchBomTree, fetchTopLevelItems, fetchItem, updateItem, fetchScanStatus, getHealth, fetchRules, fetchManufacturers, uploadDatasheet, fetchFlatItems, searchItems, createAssembly, updateAssembly, deleteAssembly, createItem, duplicateItem, recategorizeItem, addItemRevision, fetchInstructionSets, fetchInstructionSetDetails, createInstructionStep, updateInstructionStep, deleteInstructionStep, reorderInstructionSteps, deleteInstructionSet, fetchQuickActionTemplates, fetchStates, fetchWiTemplates, fetchUoMs, exportWiDocument, checkGlobalAuthStatus } from './api.js';
+import {
+  rawTree, filteredTree, searchQuery, isExplicitSearch, searchMode, expandedNodes,
+  autoExpandedNodes, retryCountdownInterval, isBusy, currentParentItemDetails, currentItemId, currentItem,
+  originalData, currentDatasheets, currentImages, currentGalleryIndex, allItems, isFlatItemsLoaded,
+  uoms, manufacturers, currentInstructionParentId, currentInstructionSetIndex, currentInstructionSteps, currentInstructionComparison,
+  editingStepId, stepPhotoUpload, insertStepAtIndex, currentActionItems, currentToolSlots, scanPollingInterval,
+  categoryRules, disabledCategories, disabledStates, STATE_COLORS, DEFAULT_STATE_FILTER, isDefaultMode,
+  topLevelOffset, topLevelTotal, topLevelBatch, filterHasParents, filterHasChildren, currentViewMode,
+  parentCountsMap, itemHasChildrenSet, problemsCountMap, setRawTree, setFilteredTree, setSearchQuery,
+  setIsExplicitSearch, setSearchMode, setExpandedNodes, setAutoExpandedNodes, setRetryCountdownInterval, setIsBusy,
+  setCurrentParentItemDetails, setCurrentItemId, setCurrentItem, setOriginalData, setCurrentDatasheets, setCurrentImages,
+  setCurrentGalleryIndex, setAllItems, setIsFlatItemsLoaded, setUoms, setManufacturers, setCurrentInstructionParentId,
+  setCurrentInstructionSetIndex, setCurrentInstructionSteps, setCurrentInstructionComparison, setEditingStepId, setStepPhotoUpload, setInsertStepAtIndex,
+  setCurrentActionItems, setCurrentToolSlots, setScanPollingInterval, setCategoryRules, setDisabledCategories, setDisabledStates,
+  setSTATE_COLORS, setIsDefaultMode, setTopLevelOffset, setTopLevelTotal, setTopLevelBatch, setFilterHasParents,
+  setFilterHasChildren, setCurrentViewMode, setParentCountsMap, setItemHasChildrenSet, setProblemsCountMap
+} from './explorer/state.js';
+import { openWiExportModal } from './explorer/wi-export.js';
+import { setButtonLoading, withBusy, showToast, showLoadingToast, showConfirmModal } from './explorer/ui.js';
+import { itemMatchesQuery as matchItemQuery, isDirectPnOrSearchHelperMatch, hasNumericChar, highlightText, matchedFields } from './explorer/search.js';
 
-let rawTree = [];
-let filteredTree = [];
-let searchQuery = '';
-let isExplicitSearch = false;
-let searchMode = 'all'; // 'all' = every token must match, 'any' = at least one token must match
-let expandedNodes = new Set();
-let autoExpandedNodes = new Set();
-let retryCountdownInterval = null;
-let isBusy = false;
-let currentParentItemDetails = null;
 
 /**
  * Show a spinner on a button while an async operation runs.
  * Returns a cleanup function that restores the original content.
  */
-function setButtonLoading(btn, loadingHtml = '<i class="fa-solid fa-spinner fa-spin"></i>') {
-  if (!btn) return () => {};
-  const original = btn.innerHTML;
-  const wasDisabled = btn.disabled;
-  btn.disabled = true;
-  btn.innerHTML = loadingHtml;
-  return () => {
-    btn.innerHTML = original;
-    btn.disabled = wasDisabled;
-  };
-}
 
 /**
  * Runs fn() with isBusy guard, spinner on btn, and optional global lockClass on body.
  * Returns the fn() result or undefined if already busy.
  */
-async function withBusy(btn, fn, loadingHtml) {
-  if (isBusy) return;
-  isBusy = true;
-  document.body.classList.add('ui-busy');
-  const restore = setButtonLoading(btn, loadingHtml);
-  try {
-    return await fn();
-  } finally {
-    restore();
-    isBusy = false;
-    document.body.classList.remove('ui-busy');
-  }
-}
 
-let currentItemId = null;
-let currentItem = null;
-let originalData = {
-  description: '',
-  source: '',
-  externalPn: '',
-  state: 'Unknown',
-  manufacturerId: '',
-  price: null,
-  lotSize: 1,
-  unitPrice: null,
-  purchaseUoM: '',
-  consumptionUoM: '',
-  sourcedBy: 'TBD',
-  notes: '',
-  blackbox: false,
-  purchaseKit: false,
-  datasheets: [],
-  images: []
-};
-let currentDatasheets = [];
-let currentImages = [];
-let currentGalleryIndex = 0;
-let allItems = [];
-let isFlatItemsLoaded = false;
-let uoms = [];
-let manufacturers = [];
 
 let bomExplorerView = document.getElementById('bom-explorer-view');
 let itemDetailsView = document.getElementById('item-details-view');
@@ -187,15 +146,6 @@ const actionItemsListContainer = document.getElementById('action-items-list-cont
 const btnAddToolItem = document.getElementById('btn-add-tool-item');
 const toolsListContainer = document.getElementById('tools-list-container');
 
-let currentInstructionParentId = null;
-let currentInstructionSetIndex = 1;
-let currentInstructionSteps = [];
-let currentInstructionComparison = [];
-let editingStepId = null;
-let stepPhotoUpload = [];
-let insertStepAtIndex = null;
-let currentActionItems = [];
-let currentToolSlots = [];
 
 // Item Picker Modal DOM variables
 const itemPickerModal = document.getElementById('item-picker-modal');
@@ -212,19 +162,7 @@ let filterDrawer = document.getElementById('filter-drawer');
 let btnCloseDrawer = document.getElementById('btn-close-drawer');
 let drawerOverlay = document.getElementById('drawer-overlay');
 
-let scanPollingInterval = null;
-let categoryRules = {};
-let disabledCategories = new Set();
-let disabledStates = new Set();
 
-let STATE_COLORS = {
-  "Production Use": "#00FF00",
-  "Engineering Use": "hsl(210, 75%, 50%)",
-  "Unknown": "hsl(0, 0%, 60%)",
-  "Finish Stock (Use Up)": "hsl(38, 95%, 50%)",
-  "EOL": "hsl(25, 75%, 45%)",
-  "Do Not Use (Discard)": "hsl(355, 80%, 50%)"
-};
 
 function getItemState(item) {
   if (!item) return 'Unknown';
@@ -336,28 +274,17 @@ function handleLotSizeInput() {
 }
 
 // Default view state — paginated top-level production items
-const DEFAULT_STATE_FILTER = 'Production Use';
-let isDefaultMode = true;  // true = showing the default paginated view
-let topLevelOffset = 0;
-let topLevelTotal = 0;
-let topLevelBatch = 50;
-let filterHasParents = null;  // null=any, true=must have parents, false=must NOT have parents
-let filterHasChildren = null; // null=any, true=must have children, false=must NOT have children
 
-let currentViewMode = 'nested'; // 'nested' or 'flat'
-let parentCountsMap = new Map(); // itemId -> Set of parentIds
-let itemHasChildrenSet = new Set(); // itemId
-let problemsCountMap = new Map(); // itemId -> problems_count
 
 function getViewMode() { return currentViewMode; }
 
 function setViewMode(mode, triggerRender = true) {
-  currentViewMode = mode;
+  setCurrentViewMode(mode);
   updateViewModeUI();
   if (triggerRender) {
     if (currentViewMode === 'flat') {
       if (allItems.length === 0 && isDefaultMode) {
-        isDefaultMode = false;
+        setIsDefaultMode(false);
         refreshData();
       } else {
         renderFlatBomTable();
@@ -699,14 +626,14 @@ async function init() {
     searchInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.keyCode === 13 || e.which === 13) {
         const val = (e.target && typeof e.target.value === 'string' ? e.target.value : (searchInput ? searchInput.value : '')).toLowerCase().trim();
-        searchQuery = val;
+        setSearchQuery(val);
         if (val.length > 0) {
-          isExplicitSearch = true;
+          setIsExplicitSearch(true);
           setViewMode('flat', false);
           refreshData();
         } else {
           // Cleared — stay in Flat BOM view if already in flat mode
-          isExplicitSearch = false;
+          setIsExplicitSearch(false);
           if (currentViewMode === 'flat') {
             renderFlatBomTable();
           } else {
@@ -727,7 +654,7 @@ async function init() {
   if (btnSearchMode) {
     btnSearchMode.textContent = 'ALL';
     btnSearchMode.addEventListener('click', () => {
-      searchMode = searchMode === 'all' ? 'any' : 'all';
+      setSearchMode(searchMode === 'all' ? 'any' : 'all');
       btnSearchMode.textContent = searchMode.toUpperCase();
       btnSearchMode.classList.toggle('active', searchMode === 'any');
       // Re-apply filter on the currently loaded tree/flat items without re-fetching
@@ -1168,7 +1095,8 @@ async function handleRouting() {
       return;
     }
   } else if (hash === '#/settings') {
-    await showSettingsPage();
+    // Settings is its own page (settings.html); this hash route is left from before that.
+    window.location.href = '/settings.html';
     return;
   }
   
@@ -1268,7 +1196,7 @@ export function updateHeaderScrollState() {
 }
 
 function showExplorerPage() {
-  currentItemId = null;
+  setCurrentItemId(null);
   if (itemDetailsView) itemDetailsView.style.display = 'none';
   if (bomExplorerView) bomExplorerView.style.display = 'block';
   document.title = 'ERA BOM Explorer';
@@ -1277,7 +1205,7 @@ function showExplorerPage() {
 }
 
 async function showItemPage(itemId) {
-  currentItemId = itemId;
+  setCurrentItemId(itemId);
   if (bomExplorerView) bomExplorerView.style.display = 'none';
   if (itemDetailsView) itemDetailsView.style.display = 'block';
   
@@ -1294,7 +1222,7 @@ async function showItemPage(itemId) {
 
   try {
     const item = await fetchItem(itemId);
-    currentItem = item;
+    setCurrentItem(item);
     if (item && item.id) {
       const idx = allItems.findIndex(i => i.id === item.id);
       if (idx >= 0) allItems[idx] = { ...allItems[idx], ...item };
@@ -1386,7 +1314,7 @@ async function showItemPage(itemId) {
     const purUoMId = (item["Purchase UoM"] && item["Purchase UoM"].length > 0) ? item["Purchase UoM"][0].id : defaultUomId;
     const conUoMId = (item["Consumption UoM"] && item["Consumption UoM"].length > 0) ? item["Consumption UoM"][0].id : defaultUomId;
 
-    originalData = {
+    setOriginalData({
       fullPn: item["Full PN"] || item["Part Number"] || 'N/A',
       description: item["Item description"] || '',
       source: item["Source URL"] || '',
@@ -1403,7 +1331,7 @@ async function showItemPage(itemId) {
       purchaseKit: !!item["Purchase Kit"],
       datasheets: item["Datasheet"] || [],
       images: item["Image"] || []
-    };
+    });
     
     if (inputDescription) inputDescription.value = originalData.description;
     if (inputSource) inputSource.value = originalData.source;
@@ -1438,10 +1366,10 @@ async function showItemPage(itemId) {
     if (inputBlackbox) inputBlackbox.checked = originalData.blackbox;
     if (inputPurchaseKit) inputPurchaseKit.checked = originalData.purchaseKit;
     
-    currentDatasheets = [...(originalData.datasheets || [])];
+    setCurrentDatasheets([...(originalData.datasheets || [])]);
     renderDatasheetsList();
     
-    currentImages = [...(originalData.images || [])];
+    setCurrentImages([...(originalData.images || [])]);
     renderGallery();
     
     renderRevisionTags(item);
@@ -1449,10 +1377,12 @@ async function showItemPage(itemId) {
     if (problemsAlertBox && problemsList) {
       problemsList.innerHTML = '';
       const problems = item["problems"] || [];
+      const details = item["problem_details"] || [];
       if (problems.length > 0) {
-        problems.forEach(prob => {
+        problems.forEach((prob, i) => {
           const li = document.createElement('li');
-          li.textContent = prob;
+          const d = details.find(x => x && x.name === prob) || details[i];
+          li.textContent = d && d.detail ? `${prob}: ${d.detail}` : prob;
           problemsList.appendChild(li);
         });
         problemsAlertBox.style.display = 'flex';
@@ -1505,10 +1435,10 @@ function revertChanges() {
   if (headerItemDesc) headerItemDesc.textContent = originalData.description || 'No description';
   document.title = `${originalData.fullPn || 'N/A'} - ${originalData.description || 'No description'}`;
 
-  currentDatasheets = [...(originalData.datasheets || [])];
+  setCurrentDatasheets([...(originalData.datasheets || [])]);
   renderDatasheetsList();
   
-  currentImages = [...(originalData.images || [])];
+  setCurrentImages([...(originalData.images || [])]);
   renderGallery();
   
   checkChanges();
@@ -1555,7 +1485,7 @@ async function saveChanges() {
         "Purchase Kit": inputPurchaseKit ? inputPurchaseKit.checked : false
       });
 
-      originalData = {
+      setOriginalData({
         description: descVal,
         source: srcVal,
         externalPn: extPnVal,
@@ -1571,7 +1501,7 @@ async function saveChanges() {
         purchaseKit: inputPurchaseKit ? inputPurchaseKit.checked : false,
         datasheets: [...currentDatasheets],
         images: [...currentImages]
-      };
+      });
 
       checkChanges();
       showToast('Item saved successfully.');
@@ -1607,15 +1537,15 @@ async function checkBackendHealth() {
 
 async function loadDefaultView(reset = false) {
   if (currentViewMode === 'flat') {
-    isDefaultMode = false;
+    setIsDefaultMode(false);
     await refreshData();
     return;
   }
   if (reset) {
-    topLevelOffset = 0;
-    topLevelTotal = 0;
-    rawTree = [];
-    filteredTree = [];
+    setTopLevelOffset(0);
+    setTopLevelTotal(0);
+    setRawTree([]);
+    setFilteredTree([]);
   }
 
   const activeTreeContainer = document.getElementById('tree-container') || treeContainer;
@@ -1646,8 +1576,8 @@ async function loadDefaultView(reset = false) {
         fetchStates().catch(() => null),
         fetchUoMs().catch(() => [])
       ]);
-      categoryRules = rulesData || {};
-      uoms = uomsData || [];
+      setCategoryRules(rulesData || {});
+      setUoms(uomsData || []);
       if (statesData && Object.keys(statesData).length > 0) {
         Object.keys(STATE_COLORS).forEach(k => delete STATE_COLORS[k]);
         Object.entries(statesData).forEach(([name, info]) => {
@@ -1673,7 +1603,7 @@ async function loadDefaultView(reset = false) {
     updateFilterBadge();
 
     const data = await fetchTopLevelItems(DEFAULT_STATE_FILTER, topLevelOffset, topLevelBatch);
-    topLevelTotal = data.total || 0;
+    setTopLevelTotal(data.total || 0);
     const newNodes = (data.items || []).map(item => ({
       ...item,
       revision: item.revision || item["Revision"] || '',
@@ -1683,9 +1613,9 @@ async function loadDefaultView(reset = false) {
     }));
 
     // Append the new batch to rawTree
-    rawTree = [...rawTree, ...newNodes];
-    filteredTree = applyStructuralFilter(rawTree);
-    topLevelOffset += newNodes.length;
+    setRawTree([...rawTree, ...newNodes]);
+    setFilteredTree(applyStructuralFilter(rawTree));
+    setTopLevelOffset(topLevelOffset + (newNodes.length));
 
     renderTreeTable();
     renderBatchButton();
@@ -1731,7 +1661,7 @@ function renderBatchButton() {
 async function refreshData() {
   if (retryCountdownInterval) {
     clearInterval(retryCountdownInterval);
-    retryCountdownInterval = null;
+    setRetryCountdownInterval(null);
   }
 
   const isFilterActive = disabledCategories.size > 0 || disabledStates.size > 0;
@@ -1746,21 +1676,21 @@ async function refreshData() {
   if (currentViewMode === 'nested') {
     if (!isFilterActive && !isSearchActive) {
       // No filter at all — switch to default mode and load first batch
-      isDefaultMode = true;
+      setIsDefaultMode(true);
       await loadDefaultView(true);
       return;
     }
 
     if (isOnlyDefaultStateActive && filterHasParents === null && filterHasChildren === null) {
       // Pure default mode — use paginated top-level endpoint
-      isDefaultMode = true;
+      setIsDefaultMode(true);
       await loadDefaultView(true);
       return;
     }
   }
 
   // Flat BOM mode OR any custom active filter/search in nested mode — use full tree
-  isDefaultMode = false;
+  setIsDefaultMode(false);
 
   const loadingToast = showLoadingToast('Loading BOM data from Baserow...', 20);
   const activeTreeContainer = document.getElementById('tree-container') || treeContainer;
@@ -1789,13 +1719,13 @@ async function refreshData() {
         return [];
       })
     ]);
-    uoms = uomsData || [];
+    setUoms(uomsData || []);
 
     if (loadingToast) loadingToast.updateProgress(75, 'Rendering BOM tree...');
 
-    allItems = flatData || [];
-    isFlatItemsLoaded = true;
-    categoryRules = rulesData || {};
+    setAllItems(flatData || []);
+    setIsFlatItemsLoaded(true);
+    setCategoryRules(rulesData || {});
     if (statesData && Object.keys(statesData).length > 0) {
       Object.keys(STATE_COLORS).forEach(k => delete STATE_COLORS[k]);
       Object.entries(statesData).forEach(([name, info]) => {
@@ -1803,7 +1733,7 @@ async function refreshData() {
       });
     }
     
-    rawTree = sortTreeNodesRecursively(treeData);
+    setRawTree(sortTreeNodesRecursively(treeData));
     updateProblemsCountMap(rawTree);
     updateParentCounts(rawTree);
     updateChildrenSet(rawTree);
@@ -1840,21 +1770,21 @@ async function refreshData() {
         let count = 10;
         const btnText = retryBtn.querySelector('span');
         
-        retryCountdownInterval = setInterval(() => {
+        setRetryCountdownInterval(setInterval(() => {
           count--;
           if (count <= 0) {
             clearInterval(retryCountdownInterval);
-            retryCountdownInterval = null;
+            setRetryCountdownInterval(null);
             refreshData();
           } else {
             if (btnText) btnText.textContent = `Refresh (${count}s)`;
           }
-        }, 1000);
+        }, 1000));
         
         retryBtn.addEventListener('click', () => {
           if (retryCountdownInterval) {
             clearInterval(retryCountdownInterval);
-            retryCountdownInterval = null;
+            setRetryCountdownInterval(null);
           }
           refreshData();
         });
@@ -1869,14 +1799,14 @@ async function startPollingIfScanning() {
   try {
     const statusObj = await fetchScanStatus();
     if (statusObj && (statusObj.status === 'running' || statusObj.status === 'pending')) {
-      scanPollingInterval = setInterval(async () => {
+      setScanPollingInterval(setInterval(async () => {
         const checkStatus = await fetchScanStatus();
         if (checkStatus.status === 'completed' || checkStatus.status === 'failed') {
           clearInterval(scanPollingInterval);
-          scanPollingInterval = null;
+          setScanPollingInterval(null);
           refreshDataSilent();
         }
-      }, 3000);
+      }, 3000));
     }
   } catch (err) {
     console.error('Error starting scanner polling:', err);
@@ -1914,17 +1844,17 @@ async function refreshDataSilent() {
         return [];
       })
     ]);
-    uoms = uomsData || [];
-    allItems = flatData || [];
-    isFlatItemsLoaded = true;
-    categoryRules = rulesData || {};
+    setUoms(uomsData || []);
+    setAllItems(flatData || []);
+    setIsFlatItemsLoaded(true);
+    setCategoryRules(rulesData || {});
     if (statesData && Object.keys(statesData).length > 0) {
       Object.keys(STATE_COLORS).forEach(k => delete STATE_COLORS[k]);
       Object.entries(statesData).forEach(([name, info]) => {
         STATE_COLORS[name] = info.color || "#8e9095";
       });
     }
-    rawTree = sortTreeNodesRecursively(treeData);
+    setRawTree(sortTreeNodesRecursively(treeData));
     updateProblemsCountMap(rawTree);
     updateParentCounts(rawTree);
     updateChildrenSet(rawTree);
@@ -1942,13 +1872,10 @@ function handleSearch(e) {
 }
 
 function getSearchMode() { return searchMode; }
-function setSearchMode(mode) { searchMode = mode; }
 
 function getFilterHasParents() { return filterHasParents; }
-function setFilterHasParents(val) { filterHasParents = val; }
 
 function getFilterHasChildren() { return filterHasChildren; }
-function setFilterHasChildren(val) { filterHasChildren = val; }
 
 function applyFilterAndRender() {
   if (currentViewMode === 'flat') {
@@ -1964,44 +1891,9 @@ function applyFilterAndRender() {
       result.push(filtered);
     }
   });
-  filteredTree = sortTreeNodesRecursively(applyStructuralFilter(result));
+  setFilteredTree(sortTreeNodesRecursively(applyStructuralFilter(result)));
   
   renderTreeTable();
-}
-
-function stripDividers(str) {
-  return (str || '').replace(/[^a-z0-9]/gi, '').toLowerCase();
-}
-
-function hasNumericChar(str) {
-  return /\d/.test(str || '');
-}
-
-function isDirectPnOrSearchHelperMatch(item, query) {
-  if (!query || typeof query !== 'string') return false;
-  const qTrim = query.trim().toLowerCase();
-  if (!qTrim || !hasNumericChar(qTrim)) return false;
-  if (!item || typeof item !== 'object') return false;
-
-  const qStripped = stripDividers(qTrim);
-
-  const pn = (item.part_number || item["Part Number"] || item.pn || item.pn_number || '').trim().toLowerCase();
-  const fullPn = (item["Full PN"] || item.full_pn || item["Full Part Number"] || '').trim().toLowerCase();
-  const searchHelper = (item.search_helper || item["Search helper"] || item["Search Helper"] || '').trim().toLowerCase();
-  const extPn = (item.external_pn || item["External PN"] || item["External Part Number"] || item["Ext PN"] || item["Manufacturer PN"] || item["Supplier PN"] || item.external_part_number || '').trim().toLowerCase();
-
-  if (pn && qTrim === pn) return true;
-  if (fullPn && qTrim === fullPn) return true;
-  if (searchHelper && qTrim === searchHelper) return true;
-  if (extPn && qTrim === extPn) return true;
-
-  if (qStripped.length > 0) {
-    if (pn && stripDividers(pn) === qStripped) return true;
-    if (fullPn && stripDividers(fullPn) === qStripped) return true;
-    if (searchHelper && stripDividers(searchHelper) === qStripped) return true;
-    if (extPn && stripDividers(extPn) === qStripped) return true;
-  }
-  return false;
 }
 
 function compareItemsWithDirectMatchPriority(a, b, query) {
@@ -2019,55 +1911,7 @@ function compareItemsWithDirectMatchPriority(a, b, query) {
 }
 
 function itemMatchesQuery(item, query, mode = searchMode) {
-  if (!query || typeof query !== 'string' || !query.trim()) return true;
-  if (!item || typeof item !== 'object') return false;
-
-  let mfgStr = '';
-  const mfg = item.Manufacturer || item.manufacturer;
-  if (Array.isArray(mfg)) {
-    mfgStr = mfg.map(m => (m && typeof m === 'object' ? (m.value || m.name || '') : String(m || ''))).join(' ');
-  } else if (mfg && typeof mfg === 'object') {
-    mfgStr = mfg.value || mfg.name || '';
-  } else if (typeof mfg === 'string') {
-    mfgStr = mfg;
-  }
-
-  const rawFields = [
-    item.part_number || item["Part Number"] || item.pn || item.pn_number || '',
-    item["Full PN"] || item.full_pn || item["Full Part Number"] || '',
-    item.description || item["Item description"] || item["Description"] || item.desc || '',
-    item.search_helper || item["Search helper"] || item["Search Helper"] || '',
-    item.external_pn || item["External PN"] || item["External Part Number"] || item["Ext PN"] || item["Manufacturer PN"] || item["Supplier PN"] || item.external_part_number || '',
-    item.notes || item["Notes"] || item["Comments"] || item["Remarks"] || '',
-    item.revision || item["Revision"] || item["Rev"] || '',
-    item.pcb_symbol || item["PCB Symbol"] || item["Designator"] || item["RefDes"] || '',
-    mfgStr
-  ];
-
-  // Build raw combined string and divider-stripped combined string
-  const combined = rawFields.join(' ').toLowerCase();
-  const combinedNoDividers = rawFields.map(f => stripDividers(f)).join(' ');
-
-  // Tokenise on whitespace — every non-empty token counts
-  const tokens = query.toLowerCase().split(/\s+/).filter(t => t.length > 0);
-  if (tokens.length === 0) return true;
-
-  const matchToken = (token) => {
-    if (combined.includes(token)) return true;
-    const strippedToken = stripDividers(token);
-    if (strippedToken.length > 0 && combinedNoDividers.includes(strippedToken)) {
-      return true;
-    }
-    return false;
-  };
-
-  const currentMode = mode || searchMode || 'all';
-  if (currentMode === 'any') {
-    return tokens.some(token => matchToken(token));
-  } else {
-    // default: 'all' — every token must appear somewhere in the combined string
-    return tokens.every(token => matchToken(token));
-  }
+  return matchItemQuery(item, query, mode || searchMode || 'all');
 }
 
 function nodeMatchesQuery(node, query) {
@@ -2261,7 +2105,7 @@ function renderTreeTable() {
     
     const textSpan = document.createElement('span');
     textSpan.className = 'node-text';
-    textSpan.textContent = node.description || '';
+    textSpan.innerHTML = highlightText(node.description || '', node.isMatch ? searchQuery : '');
     
     const stateName = node.state || 'Unknown';
     const stateColor = lookupByState(STATE_COLORS, stateName) || STATE_COLORS['Unknown'];
@@ -2280,7 +2124,7 @@ function renderTreeTable() {
     
     const pnSpan = document.createElement('span');
     pnSpan.className = 'pn-number';
-    pnSpan.textContent = node.part_number || '';
+    pnSpan.innerHTML = highlightText(node.part_number || '', node.isMatch ? searchQuery : '');
     pnCol.appendChild(pnSpan);
     
     const revs = getRevisionsForPN(node.part_number, node);
@@ -2476,6 +2320,9 @@ function normalizeItemForTree(item) {
     search_helper: searchHelper,
     external_pn: extPn,
     notes: notes,
+    full_pn: item.full_pn || item["Full PN"] || '',
+    manufacturer: item.manufacturer || item.Manufacturer || '',
+    pcb_symbol: item.pcb_symbol || item["PCB Symbol"] || '',
     state: stateVal,
     pn_tag: pnTag,
     has_children: item.has_children,
@@ -2483,6 +2330,47 @@ function normalizeItemForTree(item) {
     problems_count: item.problems_count,
     children: item.children || []
   };
+}
+
+// Banner shown when the search found items that the category, state or
+// structure filters hide (by default only "Production Use" is shown).
+function renderHiddenMatchesNotice(count) {
+  const box = document.createElement('div');
+  box.className = 'search-hidden-notice';
+  const text = document.createElement('span');
+  text.textContent = `${count} more matching ${count === 1 ? 'part is' : 'parts are'} hidden by your filters.`;
+  const btn = document.createElement('button');
+  btn.className = 'btn btn-secondary';
+  btn.id = 'btn-show-hidden-matches';
+  btn.textContent = 'Show all';
+  btn.addEventListener('click', () => {
+    disabledCategories.clear();
+    disabledStates.clear();
+    setFilterHasParents(null);
+    setFilterHasChildren(null);
+    renderDrawerCategories();
+    renderDrawerStates();
+    renderDrawerStructural();
+    renderFlatBomTable();
+  });
+  box.appendChild(text);
+  box.appendChild(btn);
+  return box;
+}
+
+// Small line under a search hit naming the field that matched, when the
+// match is not visible in the description or part number.
+function renderSearchHitLine(item) {
+  if (!searchQuery) return null;
+  const hidden = matchedFields(item, searchQuery).filter(f => !['description', 'pn', 'full_pn', 'revision'].includes(f.key));
+  const visible = matchedFields(item, searchQuery).some(f => ['description', 'pn'].includes(f.key));
+  if (visible || hidden.length === 0) return null;
+  const line = document.createElement('span');
+  line.className = 'search-hit-field';
+  line.innerHTML = hidden.slice(0, 2)
+    .map(f => `${escapeHtml(f.label)}: ${highlightText(f.value.length > 80 ? f.value.slice(0, 80) + '…' : f.value, searchQuery)}`)
+    .join(' · ');
+  return line;
 }
 
 function renderFlatBomTable() {
@@ -2498,10 +2386,10 @@ function renderFlatBomTable() {
   }
 
   const normalized = itemsToUse.map(normalizeItemForTree);
-  const grouped = filterDuplicateRevisions(normalized);
 
-  // Filter: only matching items displayed (no grayed out items in Flat BOM)
-  const matching = grouped.filter(item => {
+  // Filter first, then collapse revisions: collapsing first hid every older
+  // revision before the search or state filter ever saw it.
+  const passesDrawerFilters = (item) => {
     const catName = (item.pn_tag && item.pn_tag.name) || 'Unknown';
     if (disabledCategories.has(catName)) return false;
     const stateName = item.state || 'Unknown';
@@ -2514,14 +2402,28 @@ function renderFlatBomTable() {
       const hasChildren = itemHasChildrenSet.has(Number(item.id)) || Boolean(item.has_children);
       if (hasChildren !== filterHasChildren) return false;
     }
-    if (searchQuery && !itemMatchesQuery(item, searchQuery, searchMode)) return false;
     return true;
-  });
+  };
+  const searchHits = searchQuery
+    ? normalized.filter(item => itemMatchesQuery(item, searchQuery, searchMode))
+    : normalized;
+  // Filter: only matching items displayed (no grayed out items in Flat BOM)
+  const matching = filterDuplicateRevisions(searchHits.filter(passesDrawerFilters));
+  const hiddenByFilters = searchQuery
+    ? filterDuplicateRevisions(searchHits).length - matching.length
+    : 0;
 
   matching.sort((a, b) => compareItemsWithDirectMatchPriority(a, b, searchQuery));
 
+  if (hiddenByFilters > 0) {
+    activeTreeContainer.appendChild(renderHiddenMatchesNotice(hiddenByFilters));
+  }
+
   if (matching.length === 0) {
-    activeTreeContainer.innerHTML = '<div class="loading-spinner">No matching parts found.</div>';
+    const empty = document.createElement('div');
+    empty.className = 'loading-spinner';
+    empty.textContent = 'No matching parts found.';
+    activeTreeContainer.appendChild(empty);
     return;
   }
 
@@ -2597,17 +2499,19 @@ function renderFlatBomRow(item) {
 
   const textSpan = document.createElement('span');
   textSpan.className = 'node-text';
-  textSpan.textContent = item.description || '';
+  textSpan.innerHTML = highlightText(item.description || '', searchQuery);
 
   descCol.appendChild(stateDot);
   descCol.appendChild(textSpan);
+  const hitLine = renderSearchHitLine(item);
+  if (hitLine) descCol.appendChild(hitLine);
 
   const pnCol = document.createElement('div');
   pnCol.className = 'col-pn';
 
   const pnSpan = document.createElement('span');
   pnSpan.className = 'pn-number';
-  pnSpan.textContent = item.part_number || '';
+  pnSpan.innerHTML = highlightText(item.part_number || '', searchQuery);
   pnCol.appendChild(pnSpan);
 
   const revs = getRevisionsForPN(item.part_number, item);
@@ -2691,91 +2595,8 @@ function renderFlatBomRow(item) {
   return rowEl;
 }
 
-function highlightText(text, query) {
-  if (!text) return '';
-  const safeText = escapeHtml(text);
-  if (!query) return safeText;
 
-  const safeQuery = escapeHtml(query);
-  const escapedQuery = safeQuery.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
-  const regex = new RegExp(`(${escapedQuery})`, 'gi');
-  return safeText.replace(regex, '<mark>$1</mark>');
-}
 
-function showToast(message, type = 'success', progress = null) {
-  const toastContainer = document.getElementById('toast-container');
-  if (!toastContainer) return null;
-  const toast = document.createElement('div');
-  toast.className = `toast ${type}`;
-  
-  let iconHtml = '✓';
-  if (type === 'error') iconHtml = '✗';
-  else if (type === 'loading') iconHtml = '<span class="toast-hourglass">⏳</span>';
-
-  let progressBarHtml = '';
-  if (type === 'loading') {
-    const isIndeterminate = progress === null || progress === undefined;
-    const progressWidth = isIndeterminate ? 30 : Math.min(100, Math.max(0, progress));
-    const barClass = isIndeterminate ? 'toast-progress-bar indeterminate' : 'toast-progress-bar';
-    progressBarHtml = `
-      <div class="toast-progress-track">
-        <div class="${barClass}" style="width: ${progressWidth}%;"></div>
-      </div>
-    `;
-  }
-  
-  toast.innerHTML = `
-    <span class="toast-icon">${iconHtml}</span>
-    <span class="toast-text">${escapeHtml(message)}</span>
-    ${progressBarHtml}
-  `;
-  toastContainer.appendChild(toast);
-  
-  const textSpan = toast.querySelector('.toast-text');
-  const progressBar = toast.querySelector('.toast-progress-bar');
-  
-  let timeoutId = null;
-  if (type !== 'loading') {
-    timeoutId = setTimeout(() => {
-      toast.remove();
-    }, 4000);
-  }
-  
-  const toastHandle = {
-    element: toast,
-    updateProgress(percent, newText) {
-      if (newText && textSpan) {
-        textSpan.textContent = newText;
-      }
-      if (progressBar) {
-        if (percent === null || percent === undefined) {
-          progressBar.classList.add('indeterminate');
-          progressBar.style.width = '30%';
-        } else {
-          progressBar.classList.remove('indeterminate');
-          const clamped = Math.min(100, Math.max(0, percent));
-          progressBar.style.width = `${clamped}%`;
-        }
-      }
-    },
-    dismiss() {
-      if (timeoutId) clearTimeout(timeoutId);
-      toast.remove();
-    },
-    complete(finalMessage) {
-      this.updateProgress(100, finalMessage || 'Done');
-      setTimeout(() => {
-        this.dismiss();
-      }, 600);
-    }
-  };
-
-  return toastHandle;
-}
-
-function showLoadingToast(message, initialProgress = null) {
-  return showToast(message, 'loading', initialProgress);
-}
 
 function getItemRevision(id) {
   const item = allItems.find(i => i.id === id);
@@ -3127,8 +2948,8 @@ function renderDrawerStructural() {
   container.innerHTML = '';
 
   const options = [
-    { label: 'Has Children', key: 'filterHasChildren', getter: () => filterHasChildren, setter: v => { filterHasChildren = v; } },
-    { label: 'Has Parents',  key: 'filterHasParents',  getter: () => filterHasParents,  setter: v => { filterHasParents = v; } }
+    { label: 'Has Children', key: 'filterHasChildren', getter: () => filterHasChildren, setter: v => { setFilterHasChildren(v); } },
+    { label: 'Has Parents',  key: 'filterHasParents',  getter: () => filterHasParents,  setter: v => { setFilterHasParents(v); } }
   ];
 
   options.forEach(({ label, getter, setter }) => {
@@ -3167,7 +2988,7 @@ function renderDrawerStructural() {
         refresh();
         updateFilterBadge();
         if (isDefaultMode) {
-          filteredTree = applyStructuralFilter(rawTree);
+          setFilteredTree(applyStructuralFilter(rawTree));
           renderTreeTable();
           renderBatchButton();
         } else {
@@ -3204,7 +3025,7 @@ function updateFilterBadge() {
 async function ensureManufacturersLoaded() {
   if (manufacturers.length > 0) return;
   try {
-    manufacturers = await fetchManufacturers();
+    setManufacturers(await fetchManufacturers());
     populateManufacturersDropdown();
   } catch (err) {
     console.error("Failed to load manufacturers:", err);
@@ -3215,7 +3036,7 @@ async function ensureUoMsLoaded() {
   if (uoms && uoms.length > 0) return;
   try {
     const data = await fetchUoMs();
-    uoms = data || [];
+    setUoms(data || []);
   } catch (err) {
     console.error("Failed to load UoMs:", err);
   }
@@ -3411,7 +3232,7 @@ function renderGallery() {
 
 function openGalleryOverlay(index) {
   if (currentImages.length === 0) return;
-  currentGalleryIndex = index;
+  setCurrentGalleryIndex(index);
   const overlay = document.getElementById('gallery-overlay');
   const img = document.getElementById('gallery-overlay-img');
   if (!overlay || !img) return;
@@ -3431,7 +3252,7 @@ function closeGalleryOverlay() {
 
 function navigateGallery(direction) {
   if (currentImages.length === 0) return;
-  currentGalleryIndex = (currentGalleryIndex + direction + currentImages.length) % currentImages.length;
+  setCurrentGalleryIndex((currentGalleryIndex + direction + currentImages.length) % currentImages.length);
   const img = document.getElementById('gallery-overlay-img');
   if (img) {
     img.src = currentImages[currentGalleryIndex].url;
@@ -3494,59 +3315,6 @@ async function handleDroppedFiles(files) {
   }
 }
 
-function showConfirmModal(title, message, previewHtml, onAccept) {
-  const modal = document.getElementById('confirm-modal');
-  const titleEl = document.getElementById('confirm-modal-title');
-  const messageEl = document.getElementById('confirm-modal-message');
-  const previewEl = document.getElementById('confirm-modal-preview');
-  const btnClose = document.getElementById('btn-close-confirm');
-  const btnCancel = document.getElementById('btn-confirm-cancel');
-  const btnAccept = document.getElementById('btn-confirm-accept');
-
-  if (!modal || !titleEl || !messageEl || !btnAccept) return;
-
-  titleEl.textContent = title;
-  messageEl.textContent = message;
-  
-  if (previewEl) {
-    previewEl.innerHTML = previewHtml || '';
-  }
-
-  modal.style.display = 'flex';
-  modal.offsetHeight; // force reflow
-  modal.classList.add('open');
-
-  const closeModal = () => {
-    modal.classList.remove('open');
-    setTimeout(() => {
-      modal.style.display = 'none';
-    }, 300);
-    cleanup();
-  };
-
-  const handleAccept = () => {
-    onAccept();
-    closeModal();
-  };
-
-  const cleanup = () => {
-    btnAccept.removeEventListener('click', handleAccept);
-    btnCancel?.removeEventListener('click', closeModal);
-    btnClose?.removeEventListener('click', closeModal);
-    modal.removeEventListener('click', handleOverlayClick);
-  };
-
-  const handleOverlayClick = (e) => {
-    if (e.target === modal) {
-      closeModal();
-    }
-  };
-
-  btnAccept.addEventListener('click', handleAccept);
-  btnCancel?.addEventListener('click', closeModal);
-  btnClose?.addEventListener('click', closeModal);
-  modal.addEventListener('click', handleOverlayClick);
-}
 
 async function ensureAllItemsLoaded(force = false) {
   if (isFlatItemsLoaded && !force && allItems.length > 1) return;
@@ -3555,8 +3323,8 @@ async function ensureAllItemsLoaded(force = false) {
     if (data && Array.isArray(data)) {
       const existingMap = new Map((allItems || []).map(i => [i.id, i]));
       data.forEach(item => existingMap.set(item.id, item));
-      allItems = Array.from(existingMap.values());
-      isFlatItemsLoaded = true;
+      setAllItems(Array.from(existingMap.values()));
+      setIsFlatItemsLoaded(true);
     }
   } catch (err) {
     console.error("Failed to load all items:", err);
@@ -3567,7 +3335,7 @@ async function ensureRulesLoaded() {
   if (Object.keys(categoryRules).length > 0) return;
   try {
     const rules = await fetchRules();
-    categoryRules = rules || {};
+    setCategoryRules(rules || {});
   } catch (err) {
     console.error("Failed to load category rules:", err);
   }
@@ -3808,13 +3576,13 @@ function openAddRevisionModal(item) {
   return openRevisionDialog(item, {
     isBusy: () => isBusy,
     setBusy: (busy) => {
-      isBusy = busy;
+      setIsBusy(busy);
       document.body.classList.toggle('ui-busy', busy);
     },
     onError: (message) => showToast(`Failed to open the revision assessment: ${message}`, 'error'),
     onCreated: (newItem) => {
       showToast(`Revision ${newItem.Revision || ''} created!`);
-      isFlatItemsLoaded = false;
+      setIsFlatItemsLoaded(false);
       navigateToItem(newItem.id);
     }
   });
@@ -4083,7 +3851,7 @@ async function handleConfirmRecategorize() {
         setTimeout(() => { modal.style.display = 'none'; }, 300);
       }
 
-      isFlatItemsLoaded = false;
+      setIsFlatItemsLoaded(false);
       window.location.hash = `#/item/${result.id}`;
     } catch (err) {
       showToast(`Recategorize failed: ${err.message}`, 'error');
@@ -4648,8 +4416,8 @@ function renderAssemblyParentList() {
     const eolTag = isEol && displayState ? `<span class="badge badge-eol-warning">${escapeHtml(displayState)}</span>` : '';
 
     row.innerHTML = `
-      <div class="row-pn" style="${pnStyle}">${escapeHtml(item["Part Number"])}${eolTag}</div>
-      <div class="row-desc" style="${descStyle}">${escapeHtml(item["Item description"] || 'No description')}</div>
+      <div class="row-pn" style="${pnStyle}">${highlightText(item["Part Number"] || '', query)}${eolTag}</div>
+      <div class="row-desc" style="${descStyle}">${item["Item description"] ? highlightText(item["Item description"], query) : 'No description'}</div>
     `;
     row.addEventListener('click', () => {
       assemblySelectedParentId = item.id;
@@ -4725,8 +4493,8 @@ function renderAssemblyChildList() {
     const eolTag = isEol && displayState ? `<span class="badge badge-eol-warning">${escapeHtml(displayState)}</span>` : '';
 
     row.innerHTML = `
-      <div class="row-pn" style="${pnStyle}">${escapeHtml(item["Part Number"])}${eolTag}</div>
-      <div class="row-desc" style="${descStyle}">${escapeHtml(item["Item description"] || 'No description')}</div>
+      <div class="row-pn" style="${pnStyle}">${highlightText(item["Part Number"] || '', query)}${eolTag}</div>
+      <div class="row-desc" style="${descStyle}">${item["Item description"] ? highlightText(item["Item description"], query) : 'No description'}</div>
     `;
     row.addEventListener('click', () => {
       assemblySelectedChildId = item.id;
@@ -5021,8 +4789,8 @@ async function loadInstructionSetsForItem(parentId) {
 }
 
 async function openAssemblyInstructionsView(parentId, setIndex) {
-  currentInstructionParentId = parentId;
-  currentInstructionSetIndex = setIndex;
+  setCurrentInstructionParentId(parentId);
+  setCurrentInstructionSetIndex(setIndex);
 
   if (bomExplorerView) bomExplorerView.style.display = 'none';
   if (itemDetailsView) itemDetailsView.style.display = 'none';
@@ -5032,7 +4800,7 @@ async function openAssemblyInstructionsView(parentId, setIndex) {
   if (instructionsSetTitleBadge) instructionsSetTitleBadge.textContent = `Set ${setIndex}`;
 
   try {
-    currentParentItemDetails = await fetchItem(parentId);
+    setCurrentParentItemDetails(await fetchItem(parentId));
   } catch (err) {
     console.error("Failed to preload parent item details", err);
   }
@@ -5055,8 +4823,8 @@ async function renderInstructionSetDetailsView() {
 
   try {
     const details = await fetchInstructionSetDetails(currentInstructionParentId, currentInstructionSetIndex);
-    currentInstructionSteps = details.steps || [];
-    currentInstructionComparison = details.comparison || [];
+    setCurrentInstructionSteps(details.steps || []);
+    setCurrentInstructionComparison(details.comparison || []);
 
     if (instructionsComparisonList) {
       if (currentInstructionComparison.length === 0) {
@@ -5898,9 +5666,9 @@ function renderToolsList() {
 }
 
 async function openInstructionStepModal(editingStep = null, insertIndex = null) {
-  editingStepId = editingStep ? editingStep.id : null;
-  insertStepAtIndex = (editingStep === null) ? (insertIndex !== null ? insertIndex : currentInstructionSteps.length) : null;
-  stepPhotoUpload = editingStep && editingStep.photo ? [...editingStep.photo] : [];
+  setEditingStepId(editingStep ? editingStep.id : null);
+  setInsertStepAtIndex((editingStep === null) ? (insertIndex !== null ? insertIndex : currentInstructionSteps.length) : null);
+  setStepPhotoUpload(editingStep && editingStep.photo ? [...editingStep.photo] : []);
 
   if (instructionStepModalTitle) {
     instructionStepModalTitle.textContent = editingStep ? 'Edit Instruction Step' : 'Add Instruction Step';
@@ -5947,7 +5715,7 @@ async function openInstructionStepModal(editingStep = null, insertIndex = null) 
     if (stepInputDescription) stepInputDescription.value = editingStep.description || '';
 
     if (editingStep.part_slots && editingStep.part_slots.length > 0) {
-      currentActionItems = editingStep.part_slots.map(slot => ({ ...slot }));
+      setCurrentActionItems(editingStep.part_slots.map(slot => ({ ...slot })));
     } else {
       let legacyItems = editingStep.child_items && editingStep.child_items.length > 0
         ? editingStep.child_items
@@ -5960,7 +5728,7 @@ async function openInstructionStepModal(editingStep = null, insertIndex = null) 
         } catch (e) {}
       }
 
-      currentActionItems = legacyItems.map(child => {
+      setCurrentActionItems(legacyItems.map(child => {
         let isTolled = true;
         let qtyVal = child.quantity || editingStep.quantity || 1;
         if (tollMap && tollMap[child.id] !== undefined) {
@@ -5981,26 +5749,26 @@ async function openInstructionStepModal(editingStep = null, insertIndex = null) 
           toll: isTolled,
           quantity: qtyVal
         };
-      });
+      }));
     }
 
     if (editingStep.tool_slots && editingStep.tool_slots.length > 0) {
-      currentToolSlots = editingStep.tool_slots.map(slot => ({ ...slot }));
+      setCurrentToolSlots(editingStep.tool_slots.map(slot => ({ ...slot })));
     } else if (editingStep.tool) {
-      currentToolSlots = [{
+      setCurrentToolSlots([{
         id: editingStep.tool.id,
         part_number: editingStep.tool.part_number,
         description: editingStep.tool.description || '',
         quantity: 1
-      }];
+      }]);
     } else {
-      currentToolSlots = [];
+      setCurrentToolSlots([]);
     }
   } else {
     if (stepInputAction) stepInputAction.value = 'Assemble';
     if (stepInputDescription) stepInputDescription.value = '{action} {a.1} using {t.1}';
-    currentActionItems = [];
-    currentToolSlots = [];
+    setCurrentActionItems([]);
+    setCurrentToolSlots([]);
   }
 
   renderActionItemsList();
@@ -6270,8 +6038,8 @@ function _renderPickerItems(items, query = '') {
 
     const fullPn = getFullPn(item);
     const desc = item["Item description"] || item["Description"] || '';
-    textSpan.textContent = `${fullPn} - ${desc}`;
-    textSpan.title = textSpan.textContent;
+    textSpan.innerHTML = highlightText(`${fullPn} - ${desc}`, query);
+    textSpan.title = `${fullPn} - ${desc}`;
 
     const selectBtn = document.createElement('button');
     selectBtn.type = 'button';
@@ -6600,17 +6368,11 @@ if (typeof document !== 'undefined') {
 }
 
 function resetSearchState() {
-  searchQuery = '';
-  isExplicitSearch = false;
+  setSearchQuery('');
+  setIsExplicitSearch(false);
 }
 
-function setCurrentItemId(id) {
-  currentItemId = id;
-}
 
-function setIsFlatItemsLoaded(val) {
-  isFlatItemsLoaded = !!val;
-}
 
 export {
   resetSearchState,
@@ -6733,103 +6495,3 @@ export {
   formatPriceNumber,
   getRevisionsForPN
 };
-
-// --- WI Export Logic ---
-let wiExportParentId = null;
-let wiExportSetIndex = null;
-
-async function openWiExportModal(parentId, setIndex) {
-  wiExportParentId = parentId;
-  wiExportSetIndex = setIndex;
-  
-  const modal = document.getElementById('wi-export-modal');
-  const select = document.getElementById('wi-template-select');
-  if (!modal || !select) return;
-  
-  select.innerHTML = '<option value="">Loading...</option>';
-  modal.style.display = 'flex';
-  setTimeout(() => { modal.classList.add('open'); }, 10);
-  
-  try {
-    const templates = await fetchWiTemplates();
-    const validTemplates = (templates || []).filter(t => t.Valid || t.Approved);
-    
-    if (validTemplates.length === 0) {
-      select.innerHTML = '<option value="">No valid templates found</option>';
-      document.getElementById('btn-wi-export-confirm').disabled = true;
-    } else {
-      select.innerHTML = validTemplates.map(t => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.Name)}</option>`).join('');
-      document.getElementById('btn-wi-export-confirm').disabled = false;
-    }
-  } catch (err) {
-    select.innerHTML = '<option value="">Failed to load templates</option>';
-    document.getElementById('btn-wi-export-confirm').disabled = true;
-  }
-}
-
-document.getElementById('btn-close-wi-export')?.addEventListener('click', () => {
-  const modal = document.getElementById('wi-export-modal');
-  if (modal) {
-    modal.classList.remove('open');
-    setTimeout(() => { modal.style.display = 'none'; }, 300);
-  }
-});
-
-document.getElementById('btn-wi-export-cancel')?.addEventListener('click', () => {
-  const modal = document.getElementById('wi-export-modal');
-  if (modal) {
-    modal.classList.remove('open');
-    setTimeout(() => { modal.style.display = 'none'; }, 300);
-  }
-});
-
-document.getElementById('btn-wi-export-confirm')?.addEventListener('click', async () => {
-  const templateId = document.getElementById('wi-template-select').value;
-  if (!templateId) return;
-  
-  const btn = document.getElementById('btn-wi-export-confirm');
-  const origText = btn.textContent;
-  btn.textContent = 'Exporting...';
-  btn.disabled = true;
-  
-  try {
-    const res = await exportWiDocument(wiExportParentId, wiExportSetIndex, templateId);
-    const blob = await res.blob();
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    
-    const contentDisposition = res.headers.get('Content-Disposition');
-    let fileName = 'Export.docx';
-    if (contentDisposition && contentDisposition.indexOf('filename=') !== -1) {
-        const matches = /filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/.exec(contentDisposition);
-        if (matches != null && matches[1]) {
-            fileName = matches[1].replace(/['"]/g, '');
-        }
-    }
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    window.URL.revokeObjectURL(url);
-    a.remove();
-    
-    const modal = document.getElementById('wi-export-modal');
-    if (modal) {
-      modal.classList.remove('open');
-      setTimeout(() => { modal.style.display = 'none'; }, 300);
-    }
-    showToast('Export successful!', 'success');
-  } catch (err) {
-    showToast(err.message, 'error');
-  } finally {
-    btn.textContent = origText;
-    btn.disabled = false;
-  }
-});
-
-document.getElementById('btn-export-instruction-set')?.addEventListener('click', () => {
-  if (currentInstructionParentId && currentInstructionSetIndex !== null) {
-    openWiExportModal(currentInstructionParentId, currentInstructionSetIndex);
-  }
-});
-
