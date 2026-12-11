@@ -6,7 +6,7 @@ export async function fetchBomTree() {
   return res.json();
 }
 
-export async function fetchTopLevelItems(state = 'Production Use', offset = 0, limit = 50) {
+export async function fetchTopLevelItems(state = 'Development', offset = 0, limit = 50) {
   const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
   if (state) params.set('state', state);
   const res = await fetch(`${API_BASE_URL}/api/bom/top-level?${params}`);

@@ -60,14 +60,20 @@ export let categoryRules = {};
 export let disabledCategories = new Set();
 export let disabledStates = new Set();
 export let STATE_COLORS = {
+  "Released": "#00FF00",
+  "Development": "hsl(210, 75%, 50%)",
+  "Superseded": "hsl(38, 95%, 50%)",
+  "EOL": "hsl(25, 75%, 45%)",
+  "Obsolete": "hsl(355, 80%, 50%)",
+  "Unknown": "hsl(0, 0%, 60%)",
+  // Legacy (pre-QI-001) names, still rows in the states table
   "Production Use": "#00FF00",
   "Engineering Use": "hsl(210, 75%, 50%)",
-  "Unknown": "hsl(0, 0%, 60%)",
   "Finish Stock (Use Up)": "hsl(38, 95%, 50%)",
-  "EOL": "hsl(25, 75%, 45%)",
   "Do Not Use (Discard)": "hsl(355, 80%, 50%)"
 };
-export const DEFAULT_STATE_FILTER = 'Production Use';
+// QI-001: nothing is Released yet (D-10 open), so the default view shows Development items.
+export const DEFAULT_STATE_FILTER = 'Development';
 export let isDefaultMode = true;  // true = showing the default paginated view
 export let topLevelOffset = 0;
 export let topLevelTotal = 0;
