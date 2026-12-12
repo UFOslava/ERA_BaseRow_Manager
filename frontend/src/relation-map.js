@@ -1,6 +1,6 @@
 import { escapeHtml } from './escape.js';
 import { canonicalStateName, lookupByState } from './states.js';
-import { fetchGraphNexus, fetchGraphChildren, getHealth, checkGlobalAuthStatus, createAssembly, fetchRules, deleteAssembly, fetchItemParents, updateItem, searchItems, fetchInstructionSets } from './api.js';
+import { fetchGraphChildren, getHealth, checkGlobalAuthStatus, createAssembly, fetchRules, deleteAssembly, fetchItemParents, updateItem, searchItems, fetchInstructionSets } from './api.js';
 
 const canvas = document.getElementById('map-canvas');
 const ctx = canvas.getContext('2d');

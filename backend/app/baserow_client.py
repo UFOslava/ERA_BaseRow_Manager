@@ -2077,112 +2077,6 @@ class BaserowClient:
         forest.sort(key=lambda x: x["id"])
         return forest
 
-    def get_graph_nexus_nodes(self, mode="structural"):
-        """Fetch all top-level (nexus) BOM nodes.
-
-        In structural mode:
-          - Regular assemblies have expandable children; Purchase Kits are leaf-like.
-          - Nexus nodes are items not contained in any regular (non-kit) parent.
-        In procurement mode:
-          - Only Purchase Kits have expandable sub-items.
-          - Nexus nodes are items not contained inside any Purchase Kit (all other items join top level).
-
-        Fetches BOM and Assembly tables in parallel.
-        Returns a list of nexus node dicts sorted by id.
-        """
-        import logging
-        logger = logging.getLogger(__name__)
-        logger.debug("get_graph_nexus_nodes: fetching BOM and Assembly tables (mode=%s)", mode)
-
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            fut_bom = _submit(executor, self._get_all_rows, self.table_bom)
-            fut_assembly = _submit(executor, self._get_all_rows, self.table_assembly)
-            bom_rows = fut_bom.result()
-            assembly_rows = fut_assembly.result()
-
-        bom_map = {row["id"]: row for row in bom_rows}
-
-        all_parent_to_children = {}
-        for edge in assembly_rows:
-            parent_link = edge.get("Item")
-            child_link = edge.get("Contains")
-
-            if not parent_link or not child_link:
-                continue
-
-            parent_id = parent_link[0]["id"]
-            child_id = child_link[0]["id"]
-
-            if parent_id not in all_parent_to_children:
-                all_parent_to_children[parent_id] = []
-            all_parent_to_children[parent_id].append(child_id)
-
-        child_ids_in_scope = set()
-
-        if mode == "procurement":
-            # In procurement mode: Find all items flagged as Purchase Kit.
-            # All direct and indirect descendants of any Purchase Kit must be hidden from the top level.
-            kit_ids = [pid for pid, part in bom_map.items() if bool(part.get("Purchase Kit", False))]
-            for kit_id in kit_ids:
-                queue = list(all_parent_to_children.get(kit_id, []))
-                visited = set()
-                while queue:
-                    curr = queue.pop(0)
-                    if curr in visited:
-                        continue
-                    visited.add(curr)
-                    child_ids_in_scope.add(curr)
-                    queue.extend(all_parent_to_children.get(curr, []))
-        else:  # structural
-            for parent_id, children in all_parent_to_children.items():
-                parent_part = bom_map.get(parent_id, {})
-                parent_is_kit = bool(parent_part.get("Purchase Kit", False))
-                if not parent_is_kit:
-                    for cid in children:
-                        child_ids_in_scope.add(cid)
-
-        nexus_ids = [pid for pid in bom_map.keys() if pid not in child_ids_in_scope]
-
-        result = []
-        for pid in nexus_ids:
-            part = bom_map[pid]
-            images = part.get("Image") or []
-            image_url = images[0]["url"] if images else None
-            is_kit = bool(part.get("Purchase Kit", False))
-
-            state_val = "Unknown"
-            raw_state = part.get("State")
-            if raw_state:
-                if isinstance(raw_state, list) and len(raw_state) > 0:
-                    state_val = raw_state[0].get("value", "Unknown") if isinstance(raw_state[0], dict) else str(raw_state[0])
-                elif isinstance(raw_state, dict):
-                    state_val = raw_state.get("value", "Unknown")
-                else:
-                    state_val = str(raw_state)
-
-            if mode == "procurement":
-                child_count = len(all_parent_to_children.get(pid, [])) if is_kit else 0
-            else:
-                child_count = len(all_parent_to_children.get(pid, [])) if not is_kit else 0
-
-            result.append({
-                "id": pid,
-                "part_number": part.get("Part Number", ""),
-                "full_pn": part.get("Full PN") or (f"{part.get('Part Number', '')} Rev.{part.get('Revision', '')}" if part.get("Revision") else part.get("Part Number", "")),
-                "revision": part.get("Revision", ""),
-                "description": part.get("Item description", ""),
-                "state": state_val,
-                "pn_tag": self.get_pn_tag(part.get("Part Number")),
-                "image_url": image_url,
-                "purchase_kit": is_kit,
-                "blackbox": bool(part.get("Blackbox", False)),
-                "child_count": child_count
-            })
-
-        result.sort(key=lambda x: x["id"])
-        logger.debug("get_graph_nexus_nodes: returning %d nexus nodes", len(result))
-        return result
-
     def get_graph_children(self, item_id, mode="structural"):
         """Return all direct children of item_id with edge metadata.
 
@@ -2581,14 +2475,6 @@ class BaserowClient:
         response.raise_for_status()
         self.scanner.reset()
         return response.json()
-
-    def delete_item(self, item_id):
-        """Deletes an item from the BOM table."""
-        url = f"{self.api_url}/api/database/rows/table/{self.table_bom}/{item_id}/"
-        response = self._request("DELETE", url, headers=self.headers, timeout=10)
-        response.raise_for_status()
-        self.scanner.reset()
-        return True
 
     def get_manufacturers(self):
         """Fetch all rows from the Manufacturers table."""

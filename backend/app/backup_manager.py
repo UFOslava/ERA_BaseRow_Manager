@@ -11,7 +11,6 @@ import hashlib
 import shutil
 import tempfile
 import requests
-from pathlib import Path
 from app.baserow_init import ERA_SCHEMA_DEFINITIONS, combine_url_and_port
 
 logger = logging.getLogger(__name__)

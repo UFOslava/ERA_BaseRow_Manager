@@ -250,6 +250,16 @@ def test_session_ends_after_two_idle_hours(env):
     assert env["client"].get("/api/manufacturers").status_code == 401
 
 
+def test_sign_in_deletes_expired_sessions(env):
+    # A session nobody comes back to (its cookie is never sent again) is removed at the next sign-in.
+    env["store"].create_session(sub="gone", username="gone", name="gone", email="", role="viewer",
+                                refresh_token="r", id_token="i", now=env["clock"].now)
+    env["clock"].now += 2 * 3600 + 1
+    sign_in(env)
+    rows = env["store"]._run("SELECT sub FROM sessions", ())[0]
+    assert [r["sub"] for r in rows] != [] and "gone" not in [r["sub"] for r in rows]
+
+
 def test_activity_keeps_the_session_but_twelve_hours_is_the_limit(env):
     sign_in(env)
     c = env["client"]

@@ -3,12 +3,6 @@ import { describe, it, expect, vi, beforeAll } from 'vitest';
 // Mock API
 vi.mock('../src/api.js', () => {
   return {
-    fetchGraphNexus: vi.fn().mockImplementation(() => {
-      return Promise.resolve([
-        { id: 10, part_number: 'NEXUS-001', description: 'Main Board', state: 'Production Use', child_count: 2, purchase_kit: false, image_url: null, pn_tag: { name: 'Assembly', color: '#c5a059' } },
-        { id: 20, part_number: 'NEXUS-002', description: 'Power Unit', state: 'EOL', child_count: 0, purchase_kit: false, image_url: null, pn_tag: { name: 'Raw Material', color: '#64748b' } }
-      ]);
-    }),
     fetchGraphChildren: vi.fn().mockResolvedValue([
       { id: 101, part_number: 'RES-001', description: '10k Resistor', state: 'Production Use', child_count: 0, purchase_kit: false, quantity: 4, length: 0, pn_tag: { name: 'Resistor', color: '#38bdf8' }, edge_id: 501 }
     ]),

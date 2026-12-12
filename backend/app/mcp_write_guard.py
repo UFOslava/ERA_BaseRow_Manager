@@ -27,7 +27,6 @@ logger = logging.getLogger(__name__)
 WRITE_METHODS: Dict[str, tuple] = {
     "create_bom_item": ("table_bom", "create"),
     "update_item": ("table_bom", "update"),
-    "delete_item": ("table_bom", "delete"),
     "create_assembly": ("table_assembly", "create"),
     "update_assembly": ("table_assembly", "update"),
     "delete_assembly": ("table_assembly", "delete"),
