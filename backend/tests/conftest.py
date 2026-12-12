@@ -73,3 +73,13 @@ def cleanup_test_logs():
             shutil.rmtree(test_log_dir)
         except Exception:
             pass
+
+
+@pytest.fixture(autouse=True)
+def isolated_production_requirements(monkeypatch):
+    """A fresh production requirements instance per test, with no Baserow table configured."""
+    from app import production_requirements
+    monkeypatch.delenv("BASEROW_TABLE_PRODUCTION_REQUIREMENTS", raising=False)
+    production_requirements.reset_shared()
+    yield
+    production_requirements.reset_shared()

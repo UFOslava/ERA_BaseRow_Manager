@@ -67,6 +67,9 @@
             <li class="tab-item" data-tab="problems">
               <i class="fa-solid fa-triangle-exclamation"></i> Problem Definitions
             </li>
+            <li class="tab-item" data-tab="production">
+              <i class="fa-solid fa-industry"></i> Production Targets
+            </li>
             <li class="tab-item" data-tab="logs">
               <i class="fa-solid fa-terminal"></i> Backend Logs
             </li>
@@ -255,6 +258,15 @@
               <button id="btn-add-problem" class="btn btn-secondary">+ Add New Problem Definition</button>
               <button id="btn-rescan-bom" class="btn btn-secondary"><i class="fa-solid fa-rotate"></i> Rescan BOM Problems</button>
             </div>
+          </div>
+
+          <!-- Production Targets Content -->
+          <div class="tab-content" id="tab-production" style="display: none;">
+            <h2>Production Targets</h2>
+            <p class="tab-description">How many of each deliverable product the workshop plans to build. Each item page shows what these targets need of it, through every level of the BOM (same quantities as the Inventory Requirement Report). Add a target from the product's own page.</p>
+            <div id="production-targets-status" class="production-req-status" style="margin-bottom: 0.75rem;"></div>
+            <div id="production-targets-container"></div>
+            <button id="btn-save-production-targets" class="btn btn-secondary" style="margin-top: 1.5rem;"><i class="fa-solid fa-floppy-disk"></i> Save Production Targets</button>
           </div>
 
           <!-- Backend Logs Config Content -->

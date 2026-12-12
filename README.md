@@ -65,6 +65,7 @@ Traditional commercial and open-source enterprise ERP solutions—most notably *
 - **Dynamic Work Instruction (WI) & SOP Engine:** Author step-by-step assembly instructions, assign tolling item quantities, upload step-specific imagery, and export polished DOCX work instructions using customized templates.
 - **Automated BOM Equilibrium (Balance) Check:** Mathematically verifies that every child component in an assembly hierarchy is fully accounted for across instruction sets.
 - **BOM Problems Finder:** Rule engine (Settings > Problems) that flags items, e.g. outdated revision references or purchased parts with no real manufacturer. Default rules ship in `backend/app/problem_definitions.json`; edits made in Settings are saved to the data volume (`/app/data`, or `ERA_DATA_DIR`) so they survive a redeploy. MCP tools: `list_problem_definitions`, `find_bom_problems`.
+- **Production Requirements:** Set how many of each deliverable product the workshop plans to build (e.g. 20 Nova tips, 5 Novas) on the product's page or in Settings > Production Targets; it is stored in the item field `Production Target`. Every item page then shows a table of the targets that use the item, the quantity per unit and the total needed, through every BOM level. It uses the Inventory Requirement Report's quantity helpers (Measurement, Blackbox, Purchase UoM). Results are written to the Baserow table `Production Requirements` (changed rows only, not audited, left out of backups because the app rebuilds it) and recalculated on startup, when a target is set, and after any audited write (UI or MCP). Direct Baserow edits are not watched; use the item page's recalculate button after one. Create the field and table with `python -m app.migrate_production --apply`. MCP tool: `get_production_requirements`.
 - **Part Number (PN) Categorization & Revision Tracking:** Prefix-based categorization (e.g., Raw Materials, Mechanical COTS, Electrical Custom, Packaging) and alphanumeric revision management.
 - **Item Lifecycle State Management:** Clear status gating (*Production Use*, *Engineering Use*, *Finish Stock*, *EOL*, *Discard*).
 - **Manufacturer & Supplier Directory:** Contact, vendor, and manufacturer directory linking parts directly to external distributors and datasheets.
@@ -171,6 +172,7 @@ When deploying with Dockge, put the same values in the stack's `.env` pane inste
 | `ERA_SESSION_IDLE_SECONDS`, `ERA_SESSION_MAX_SECONDS`, `ERA_SESSION_RECHECK_SECONDS` | Session limits | `7200`, `43200`, `3600` |
 | `ERA_AUTH_DB` | Sessions and agent tokens database | `/app/data/auth.sqlite` |
 | `ERA_AUDIT_LOG` | Audit log path, or `off` | `audit_log.jsonl` in the backups volume |
+| `BASEROW_TABLE_PRODUCTION_REQUIREMENTS` | Calculated production requirements (derived, not backed up) | |
 
 ### 3. Table discovery & schema initialization
 
@@ -220,13 +222,13 @@ Clients authenticate with `Authorization: Bearer <token>`, `X-API-Key: <token>`,
 
 Every write tool accepts `dry_run=true`, which writes nothing and returns the planned changes as a before/after diff. A real write returns a `change_id` and is recorded in the audit log. `list_changes` shows recent writes and `revert_change(change_id, confirm=true)` undoes one without restoring a backup (deletes cannot be undone this way; use a backup).
 
-### Tool catalog (41 tools)
+### Tool catalog (42 tools)
 
 - **Items:** `search_items`, `get_item_details`, `create_item`, `update_item`, `create_item_revision`
 - **Files:** `list_item_files`, `upload_item_file`, `remove_item_file`, `download_item_file`, `upload_directory_logo`
 - **BOM structure:** `get_bom_tree`, `get_where_used`, `create_bom_edge`, `delete_bom_edge`, `scan_bom_duplicates`, `find_assemblies_missing_instructions`
 - **Work instructions:** `get_work_instructions`, `create_or_update_wi_step`, `delete_wi_step`, `audit_bom_balance`
-- **Inventory & reference data:** `get_inventory_summary`, `list_pn_categories`, `list_item_lifecycle_states`
+- **Inventory & reference data:** `get_inventory_summary`, `get_production_requirements`, `list_pn_categories`, `list_item_lifecycle_states`
 - **Directory:** `list_manufacturers_and_suppliers`, `list_manufacturers`, `create_manufacturer`, `update_manufacturer`, `delete_manufacturer`, `list_suppliers`, `create_supplier`, `update_supplier`, `delete_supplier`, `list_contacts`, `create_contact`, `update_contact`, `delete_contact`
 - **Audit & backups:** `list_changes`, `revert_change`, `list_backups`, `create_backup`, `restore_backup`
 

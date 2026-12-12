@@ -690,3 +690,34 @@ export async function fetchItemParents(itemId) {
 
 
 
+
+// ---- Production requirements (what the production targets need of each item) ----
+export async function fetchProductionRequirements(itemId) {
+  const res = await fetch(`${API_BASE_URL}/api/bom/items/${itemId}/production-requirements`);
+  if (!res.ok) throw new Error('Failed to fetch production requirements');
+  return res.json();
+}
+
+export async function fetchProductionTargets() {
+  const res = await fetch(`${API_BASE_URL}/api/bom/production-targets`);
+  if (!res.ok) throw new Error('Failed to fetch production targets');
+  return res.json();
+}
+
+// Body: { item_id, quantity } sets one target (0 removes it), or { targets: [...] } replaces all.
+export async function saveProductionTargets(body) {
+  const res = await fetch(`${API_BASE_URL}/api/bom/production-targets`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to save production targets');
+  return data;
+}
+
+export async function recalculateProductionRequirements() {
+  const res = await fetch(`${API_BASE_URL}/api/bom/production-requirements/recalculate`, { method: 'POST' });
+  if (!res.ok) throw new Error('Failed to start the recalculation');
+  return res.json();
+}

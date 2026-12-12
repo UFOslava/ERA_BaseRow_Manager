@@ -3618,3 +3618,75 @@ body.ui-busy .toast-container {
   margin: 0 auto 1.5rem auto;
   line-height: 1.5;
 }
+
+/* Production Requirements card (item page) */
+.production-req-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.75rem;
+  width: 100%;
+}
+.production-req-status {
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  margin-top: 0.25rem;
+}
+.production-req-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.production-req-controls label {
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+.production-req-controls input {
+  width: 6.5rem;
+}
+.production-req-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.production-req-table th,
+.production-req-table td {
+  padding: 0.45rem 0.6rem;
+  border-bottom: 1px solid var(--card-border);
+  text-align: left;
+  vertical-align: top;
+}
+.production-req-table th {
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-size: 0.8rem;
+}
+.production-req-table .num {
+  text-align: right;
+  white-space: nowrap;
+}
+.production-req-table tfoot td {
+  border-bottom: none;
+  font-weight: 600;
+}
+.production-req-link {
+  color: var(--text-primary);
+  font-weight: 600;
+  text-decoration: none;
+}
+.production-req-link:hover {
+  text-decoration: underline;
+}
+.production-req-desc {
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+}
+.production-req-empty {
+  color: var(--text-secondary);
+  font-style: italic;
+  text-align: center;
+  padding: 1rem 0;
+}

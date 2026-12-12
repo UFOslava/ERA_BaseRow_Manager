@@ -13,6 +13,7 @@ import {
   itemSourcedBy, itemState, lastPriceEdited, lotSizeError, priceUomLabel, problemsAlertBox,
   problemsList, revisionTagsContainer, setLastPriceEdited, titleDesc, titlePn
 } from './dom.js';
+import { loadProductionRequirements } from './production-requirements.js';
 import { navigateToItem } from './router.js';
 import {
   allItems, categoryRules, currentDatasheets, currentGalleryIndex, currentImages, currentItem,
@@ -373,6 +374,7 @@ export async function showItemPage(itemId) {
     }
     
     renderItemRelations(item);
+    loadProductionRequirements(itemId); // not awaited: the card fills in on its own
     if (inputBlackbox) inputBlackbox.checked = !!item.Blackbox;
     if (inputPurchaseKit) inputPurchaseKit.checked = !!item["Purchase Kit"];
     await loadInstructionSetsForItem(itemId);

@@ -51,6 +51,8 @@ ERA_SCHEMA_DEFINITIONS = {
             {"name": "Critical component", "type": "boolean", "aliases": ["Critical Component"]},
             {"name": "Critical component list item no.", "type": "text",
              "aliases": ["Critical component list item no", "Critical component list item", "CCLI"]},
+            # How many of this item the workshop plans to deliver (app/production_requirements.py)
+            {"name": "Production Target", "type": "number", "number_decimal_places": 2},
         ]
     },
     "Assembly": {
@@ -161,6 +163,22 @@ ERA_SCHEMA_DEFINITIONS = {
              "select_options": ["Approved", "Alternate", "Not approved"]},
             {"name": "Evaluation reference", "type": "text"},
             {"name": "Source URL", "type": "url"},
+        ]
+    },
+    # Derived data, rebuilt by app/production_requirements.py: not audited, not backed up.
+    "Production Requirements": {
+        "env_var": "BASEROW_TABLE_PRODUCTION_REQUIREMENTS",
+        "aliases": ["Production Requirements"],
+        "default_id": "",
+        "backup": False,
+        "primary_field": {"name": "Name", "type": "text"},
+        "fields": [
+            {"name": "Item", "type": "link_row", "link_table": "BOM"},
+            {"name": "Target", "type": "link_row", "link_table": "BOM"},
+            {"name": "Target quantity", "type": "number", "number_decimal_places": 4},
+            {"name": "Per unit", "type": "number", "number_decimal_places": 4},
+            {"name": "Required", "type": "number", "number_decimal_places": 4},
+            {"name": "UoM", "type": "text"},
         ]
     },
     "Contacts": {

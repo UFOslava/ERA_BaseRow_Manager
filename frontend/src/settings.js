@@ -1,4 +1,5 @@
 import { escapeHtml } from './escape.js';
+import { initProductionTargetsSettings, loadProductionTargetsSettings } from './production-targets-settings.js';
 import {
   fetchRules, saveRules, fetchProblemDefinitions, saveProblemDefinitions, getHealth,
   fetchProblemDefinitionCount, triggerRescan, fetchScanStatus, fetchLogsConfig,
@@ -44,6 +45,7 @@ async function init() {
   btnAddRule = document.getElementById('btn-add-rule');
   btnAddProblem = document.getElementById('btn-add-problem');
   btnRescanBom = document.getElementById('btn-rescan-bom');
+  initProductionTargetsSettings(showToast);
   statusIndicator = document.getElementById('status-indicator');
   statusText = document.getElementById('status-text');
 
@@ -138,6 +140,10 @@ async function init() {
 
       if (tabName === 'auth') {
         loadAuthConfig();
+      }
+
+      if (tabName === 'production') {
+        loadProductionTargetsSettings();
       }
     });
   });
