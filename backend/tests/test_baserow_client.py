@@ -55,32 +55,24 @@ def test_baserow_client_get_bom_tree(mock_get):
     mock_get.side_effect = [mock_bom_resp, mock_assembly_resp]
 
     client = BaserowClient()
-    
-    client.scanner.status = "completed"
-    client.scanner.problems = {
-        1: ["Production item not belonging in any assembly"],
-        2: [],
-        3: ["Source link is not an Octopart link"]
-    }
-    
+
     tree = client.get_bom_tree()
 
     assert len(tree) == 2
     root1 = tree[0]
     assert root1["id"] == 1
-    assert root1["problems_count"] == 1
+    assert "problems_count" not in root1
+    assert root1["old_rev"] == []
     assert root1["state"] == "Production Use"
     
     assert len(root1["children"]) == 1
     child = root1["children"][0]
     assert child["id"] == 2
-    assert child["problems_count"] == 0
     assert child["state"] == "Engineering Use"
     assert child["manufacturer"] == "Molex TE"
     
     root2 = tree[1]
     assert root2["id"] == 3
-    assert root2["problems_count"] == 1
     assert root2["state"] == "Engineering Use"
 
 @patch('app.baserow_client.requests.get')
@@ -101,12 +93,10 @@ def test_get_item(mock_get):
     mock_get.side_effect = [mock_item_resp, mock_edges_empty, mock_edges_empty]
 
     client = BaserowClient()
-    client.scanner.status = "completed"
-    client.scanner.problems = {1: ["Problem 1"]}
 
     item = client.get_item(1)
     assert item["id"] == 1
-    assert item["problems"] == ["Problem 1"]
+    assert "problems" not in item
     assert "contained_items" in item
     assert "containing_items" in item
 
@@ -117,11 +107,12 @@ def test_update_item(mock_patch):
     mock_patch.return_value = mock_resp
     
     client = BaserowClient()
-    client.scanner.status = "completed"
-    
+    client.markers._old_rev = {}
+    client.markers._at = 10 ** 12
+
     item = client.update_item(1, {"Item description": "Updated description"})
     assert item["Item description"] == "Updated description"
-    assert client.scanner.status == "pending"
+    assert client.markers._old_rev is None  # a write drops the cached markers
     mock_patch.assert_called_once()
 
 def test_baserow_client_rules():
@@ -1129,244 +1120,6 @@ def test_duplicate_item_client(mock_request, mock_get_items, mock_get_all_rows, 
     # Ensure Datasheet is NEVER copied
     assert "Datasheet" not in res
 
-def test_evaluate_condition_hooks_and_fields():
-    from app.baserow_client import evaluate_condition
-
-    row = {
-        "id": 1,
-        "Part Number": "10-00001",
-        "Item description": "Steel Screw M3",
-        "External PN": "EXT-9988",
-        "State": {"value": "Production Use"},
-        "Sourced By": {"value": "Purchased by ERA"},
-        "Source URL": "https://octopart.com/search?q=123"
-    }
-
-    # Test External PN equals, contains, not_equals
-    assert evaluate_condition(row, {"field": "External PN", "operator": "equals", "value": "EXT-9988"})
-    assert evaluate_condition(row, {"field": "External PN", "operator": "contains", "value": "9988"})
-    assert evaluate_condition(row, {"field": "External PN", "operator": "not_equals", "value": "EXT-0000"})
-    assert evaluate_condition(row, {"field": "External Part Number", "operator": "equals", "value": "ext-9988"})
-    assert not evaluate_condition(row, {"field": "External PN", "operator": "is_empty", "value": ""})
-    assert evaluate_condition(row, {"field": "External PN", "operator": "is_not_empty", "value": ""})
-
-    # Test is_in_assembly hook
-    assert evaluate_condition(row, {"field": "is_in_assembly", "operator": "equals", "value": "true"}, is_in_assembly=True)
-    assert not evaluate_condition(row, {"field": "is_in_assembly", "operator": "equals", "value": "true"}, is_in_assembly=False)
-    assert evaluate_condition(row, {"field": "is_in_assembly", "operator": "equals", "value": "false"}, is_in_assembly=False)
-
-    # Test has_children hook
-    assert evaluate_condition(row, {"field": "has_children", "operator": "equals", "value": "true"}, has_children=True)
-    assert not evaluate_condition(row, {"field": "has_children", "operator": "equals", "value": "true"}, has_children=False)
-    assert evaluate_condition(row, {"field": "has_children", "operator": "equals", "value": "false"}, has_children=False)
-
-    # Test State and Sourced By
-    assert evaluate_condition(row, {"field": "State", "operator": "equals", "value": "Production Use"})
-    assert evaluate_condition(row, {"field": "Sourced By", "operator": "equals", "value": "Purchased by ERA"})
-    assert not evaluate_condition(row, {"field": "State", "operator": "equals", "value": "EOL"})
-
-    # Test Blackbox hook
-    row_bb = dict(row, Blackbox=True)
-    row_non_bb = dict(row, Blackbox=False)
-    assert evaluate_condition(row_bb, {"field": "Blackbox", "operator": "equals", "value": "true"})
-    assert not evaluate_condition(row_non_bb, {"field": "Blackbox", "operator": "equals", "value": "true"})
-    assert evaluate_condition(row_non_bb, {"field": "Blackbox", "operator": "equals", "value": "false"})
-
-    # Test has_photos hook
-    row_photos = dict(row, Image=[{"name": "test.png", "url": "http://img"}])
-    row_no_photos = dict(row, Image=[])
-    assert evaluate_condition(row_photos, {"field": "has_photos", "operator": "equals", "value": "true"})
-    assert not evaluate_condition(row_no_photos, {"field": "has_photos", "operator": "equals", "value": "true"})
-    assert evaluate_condition(row_no_photos, {"field": "has_photos", "operator": "equals", "value": "false"})
-    assert evaluate_condition(row_photos, {"field": "Has photos", "operator": "equals", "value": "true"})
-
-    # Test bom_equilibrium hook
-    assert evaluate_condition(row, {"field": "bom_equilibrium", "operator": "equals", "value": "true"}, bom_equilibrium=True)
-    assert not evaluate_condition(row, {"field": "bom_equilibrium", "operator": "equals", "value": "true"}, bom_equilibrium=False)
-    assert evaluate_condition(row, {"field": "bom_equilibrium", "operator": "equals", "value": "false"}, bom_equilibrium=False)
-    assert evaluate_condition(row, {"field": "BOM equilibrium (balance)", "operator": "equals", "value": "true"}, bom_equilibrium=True)
-
-    # Test has_all_images hook
-    assert evaluate_condition(row, {"field": "has_all_images", "operator": "equals", "value": "true"}, has_all_images=True)
-    assert not evaluate_condition(row, {"field": "has_all_images", "operator": "equals", "value": "true"}, has_all_images=False)
-    assert evaluate_condition(row, {"field": "has_all_images", "operator": "equals", "value": "false"}, has_all_images=False)
-    assert evaluate_condition(row, {"field": "Has all images", "operator": "equals", "value": "true"}, has_all_images=True)
-
-    # Test Price hook and numeric comparisons
-    row_price = dict(row, **{"Price per unit": "25.50"})
-    assert evaluate_condition(row_price, {"field": "Price per unit", "operator": "equals", "value": "25.50"})
-    assert evaluate_condition(row_price, {"field": "Price per unit", "operator": "equals", "value": "25.5"})
-    assert evaluate_condition(row_price, {"field": "Price per unit", "operator": "greater_than", "value": "20.00"})
-    assert not evaluate_condition(row_price, {"field": "Price per unit", "operator": "greater_than", "value": "30.00"})
-    assert evaluate_condition(row_price, {"field": "Price", "operator": "less_than", "value": "30.00"})
-    assert evaluate_condition(row_price, {"field": "Price per unit", "operator": "greater_than_or_equal", "value": "25.50"})
-    assert evaluate_condition(row_price, {"field": "Price per unit", "operator": "less_than_or_equal", "value": "25.50"})
-    assert evaluate_condition(row_price, {"field": "Price per unit", "operator": "is_not_empty", "value": ""})
-    assert not evaluate_condition(row_price, {"field": "Price per unit", "operator": "is_empty", "value": ""})
-
-    row_no_price = dict(row, **{"Price per unit": None})
-    assert evaluate_condition(row_no_price, {"field": "Price per unit", "operator": "is_empty", "value": ""})
-    assert not evaluate_condition(row_no_price, {"field": "Price per unit", "operator": "is_not_empty", "value": ""})
-
-    # Test nested group
-    group_rule = {
-        "type": "AND",
-        "conditions": [
-            {"field": "has_children", "operator": "equals", "value": "true"},
-            {"field": "State", "operator": "equals", "value": "Production Use"},
-            {"field": "Price per unit", "operator": "greater_than", "value": "20"}
-        ]
-    }
-    assert evaluate_condition(row_price, group_rule, has_children=True)
-    assert not evaluate_condition(row, group_rule, has_children=True) # row has no price
-
-
-def test_problem_scanner_instruction_sets_multi_set_or_logic(monkeypatch):
-    import time
-    from unittest.mock import MagicMock
-    from app.baserow_client import ProblemScanner, BaserowClient
-
-    client = BaserowClient()
-    scanner = ProblemScanner()
-
-    # Mock definitions: flag problem when bom_equilibrium is false OR has_all_images is false
-    defs = [
-        {
-            "id": 1,
-            "name": "BOM Not Balanced",
-            "rule": {"field": "bom_equilibrium", "operator": "equals", "value": "false"}
-        },
-        {
-            "id": 2,
-            "name": "Missing Step Images",
-            "rule": {"field": "has_all_images", "operator": "equals", "value": "false"}
-        }
-    ]
-    monkeypatch.setattr(scanner, "load_definitions", lambda: defs)
-    # Eliminate sleep delay in scanner thread
-    monkeypatch.setattr(time, "sleep", lambda x: None)
-
-    bom_rows = [
-        {"id": 100, "Part Number": "10-00100"}, # 0 sets -> Should be True for both (0 problems)
-        {"id": 200, "Part Number": "10-00200"}, # 1 set: balanced, all images (0 problems)
-        {"id": 300, "Part Number": "10-00300"}, # 1 set: imbalanced, missing image (2 problems)
-        {"id": 400, "Part Number": "10-00400"}, # 2 sets: Set 1 imbalanced & missing image, Set 2 balanced & all images -> OR = True for both (0 problems)
-        {"id": 500, "Part Number": "10-00500"}, # 2 sets: both imbalanced & both missing images -> (2 problems)
-    ]
-
-    # Assembly relationships
-    # 200 contains 100 (qty 1)
-    # 300 contains 100 (qty 2)
-    # 400 contains 100 (qty 1)
-    # 500 contains 100 (qty 2)
-    assembly_rows = [
-        {"id": 1, "Item": [{"id": 200}], "Contains": [{"id": 100}], "Amount of Times": 1},
-        {"id": 2, "Item": [{"id": 300}], "Contains": [{"id": 100}], "Amount of Times": 2},
-        {"id": 3, "Item": [{"id": 400}], "Contains": [{"id": 100}], "Amount of Times": 1},
-        {"id": 4, "Item": [{"id": 500}], "Contains": [{"id": 100}], "Amount of Times": 2},
-    ]
-
-    instruction_rows = [
-        # For 200: Set 1 (instructs 100 qty 1, with photo) -> Balanced, All images
-        {
-            "id": 10,
-            "Parent Item": [{"id": 200}],
-            "Set Index": 1,
-            "Child Item": [{"id": 100}],
-            "Quantity": 1,
-            "Toll": True,
-            "Photo": [{"url": "http://img.png"}]
-        },
-        # For 300: Set 1 (instructs 100 qty 1 instead of 2, without photo) -> Imbalanced, Missing images
-        {
-            "id": 20,
-            "Parent Item": [{"id": 300}],
-            "Set Index": 1,
-            "Child Item": [{"id": 100}],
-            "Quantity": 1,
-            "Toll": True,
-            "Photo": []
-        },
-        # For 400: Set 1 (imbalanced, no photo)
-        {
-            "id": 30,
-            "Parent Item": [{"id": 400}],
-            "Set Index": 1,
-            "Child Item": [{"id": 100}],
-            "Quantity": 5, # wrong qty
-            "Toll": True,
-            "Photo": []
-        },
-        # For 400: Set 2 (balanced qty 1, with photo) -> Makes 400 True by OR logic
-        {
-            "id": 31,
-            "Parent Item": [{"id": 400}],
-            "Set Index": 2,
-            "Child Item": [{"id": 100}],
-            "Quantity": 1,
-            "Toll": True,
-            "Photo": [{"url": "http://photo.jpg"}]
-        },
-        # For 500: Set 1 (imbalanced, no photo)
-        {
-            "id": 40,
-            "Parent Item": [{"id": 500}],
-            "Set Index": 1,
-            "Child Item": [{"id": 100}],
-            "Quantity": 10,
-            "Toll": True,
-            "Photo": []
-        },
-        # For 500: Set 2 (also imbalanced, also no photo)
-        {
-            "id": 41,
-            "Parent Item": [{"id": 500}],
-            "Set Index": 2,
-            "Child Item": [{"id": 100}],
-            "Quantity": 99,
-            "Toll": True,
-            "Photo": []
-        },
-    ]
-
-    def mock_get_all_rows(table_id, params=None):
-        if table_id == client.table_bom:
-            return bom_rows
-        elif table_id == client.table_assembly:
-            return assembly_rows
-        elif table_id == client.table_instructions:
-            return instruction_rows
-        return []
-
-    monkeypatch.setattr(client, "_get_all_rows", mock_get_all_rows)
-
-    scanner.start_scan(client)
-    # Wait for scanner thread to complete
-    for _ in range(50):
-        if scanner.status == "completed":
-            break
-        time.sleep(0.05)
-
-    assert scanner.status == "completed"
-    probs = scanner.problems
-
-    # 100 has 0 sets -> 0 problems
-    assert probs.get(100) == []
-
-    # 200 has 1 set (balanced, all images) -> 0 problems
-    assert probs.get(200) == []
-
-    # 300 has 1 set (imbalanced, missing image) -> 2 problems
-    assert "BOM Not Balanced" in probs.get(300)
-    assert "Missing Step Images" in probs.get(300)
-
-    # 400 has 2 sets (Set 2 is balanced & has photos) -> OR resolves to True for both -> 0 problems
-    assert probs.get(400) == []
-
-    # 500 has 2 sets (neither balanced, neither has photos) -> 2 problems
-    assert "BOM Not Balanced" in probs.get(500)
-    assert "Missing Step Images" in probs.get(500)
-
 
 def test_get_instruction_sets_for_item_balanced_and_unbalanced(monkeypatch):
     import json
@@ -1445,12 +1198,6 @@ def test_format_relation_amount():
     assert format_relation_amount(None, 50, "m") == "50m"
     assert format_relation_amount(3, None, None) == "3 pcs"
     assert format_relation_amount(1, 250, "ml") == "1 x 250ml"
-
-
-
-
-
-
 
 
 def test_link_and_edge_helpers():

@@ -1,5 +1,5 @@
 import {
-  checkGlobalAuthStatus, fetchBomTree, fetchFlatItems, fetchManufacturers, fetchRules, fetchScanStatus,
+  checkGlobalAuthStatus, fetchBomTree, fetchFlatItems, fetchManufacturers, fetchRules,
   fetchStates, fetchTopLevelItems, fetchUoMs
 } from '../api.js';
 import { statusIndicator, statusText, treeContainer } from './dom.js';
@@ -11,13 +11,13 @@ import { populateManufacturersDropdown } from './item-page.js';
 import {
   allItems, categoryRules, currentViewMode, DEFAULT_STATE_FILTER, disabledCategories, disabledStates,
   expandedNodes, filterHasChildren, filterHasParents, isDefaultMode, isExplicitSearch, isFlatItemsLoaded,
-  manufacturers, rawTree, retryCountdownInterval, scanPollingInterval, searchQuery, setAllItems,
+  manufacturers, rawTree, retryCountdownInterval, searchQuery, setAllItems,
   setCategoryRules, setFilteredTree, setIsDefaultMode, setIsFlatItemsLoaded, setManufacturers, setRawTree,
-  setRetryCountdownInterval, setScanPollingInterval, setTopLevelOffset, setTopLevelTotal, setUoms, STATE_COLORS,
+  setRetryCountdownInterval, setTopLevelOffset, setTopLevelTotal, setUoms, STATE_COLORS,
   topLevelBatch, topLevelOffset, topLevelTotal, uoms
 } from './state.js';
 import {
-  renderTreeTable, sortTreeNodesRecursively, updateChildrenSet, updateParentCounts, updateProblemsCountMap
+  renderTreeTable, sortTreeNodesRecursively, updateChildrenSet, updateParentCounts, updateMarkersMap
 } from './tree.js';
 import { showLoadingToast, showToast } from './ui.js';
 // Data loading: backend health, the default view, refresh and polling, lookup tables.
@@ -207,7 +207,7 @@ export async function refreshData() {
     }
     
     setRawTree(sortTreeNodesRecursively(treeData));
-    updateProblemsCountMap(rawTree);
+    updateMarkersMap(rawTree);
     updateParentCounts(rawTree);
     updateChildrenSet(rawTree);
     
@@ -221,7 +221,6 @@ export async function refreshData() {
     renderDrawerStates();
     renderDrawerStructural();
     applyFilterAndRender();
-    startPollingIfScanning();
 
     if (loadingToast) loadingToast.complete('BOM data loaded.');
   } catch (error) {
@@ -263,80 +262,6 @@ export async function refreshData() {
         });
       }
     }
-  }
-}
-
-export async function startPollingIfScanning() {
-  if (scanPollingInterval) return;
-  
-  try {
-    const statusObj = await fetchScanStatus();
-    if (statusObj && (statusObj.status === 'running' || statusObj.status === 'pending')) {
-      setScanPollingInterval(setInterval(async () => {
-        const checkStatus = await fetchScanStatus();
-        if (checkStatus.status === 'completed' || checkStatus.status === 'failed') {
-          clearInterval(scanPollingInterval);
-          setScanPollingInterval(null);
-          refreshDataSilent();
-        }
-      }, 3000));
-    }
-  } catch (err) {
-    console.error('Error starting scanner polling:', err);
-  }
-}
-
-export async function refreshDataSilent() {
-  if (isDefaultMode && currentViewMode === 'nested') {
-    // Re-run default view silently (reload from scratch)
-    await loadDefaultView(true);
-    return;
-  }
-  const isFilterActive = disabledCategories.size > 0 || disabledStates.size > 0;
-  const isSearchActive = searchQuery.length >= 4 || isExplicitSearch;
-  if (!isFilterActive && !isSearchActive && currentViewMode === 'nested') {
-    return;
-  }
-  try {
-    const [treeData, rulesData, flatData, statesData, uomsData] = await Promise.all([
-      fetchBomTree(),
-      fetchRules().catch(err => {
-        console.error("Failed to fetch rules", err);
-        return {};
-      }),
-      fetchFlatItems().catch(err => {
-        console.error("Failed to fetch flat items", err);
-        return [];
-      }),
-      fetchStates().catch(err => {
-        console.error("Failed to fetch states", err);
-        return null;
-      }),
-      fetchUoMs().catch(err => {
-        console.error("Failed to fetch UoMs", err);
-        return [];
-      })
-    ]);
-    setUoms(uomsData || []);
-    setAllItems(flatData || []);
-    setIsFlatItemsLoaded(true);
-    setCategoryRules(rulesData || {});
-    if (statesData && Object.keys(statesData).length > 0) {
-      Object.keys(STATE_COLORS).forEach(k => delete STATE_COLORS[k]);
-      Object.entries(statesData).forEach(([name, info]) => {
-        STATE_COLORS[name] = info.color || "#8e9095";
-      });
-    }
-    setRawTree(sortTreeNodesRecursively(treeData));
-    updateProblemsCountMap(rawTree);
-    updateParentCounts(rawTree);
-    updateChildrenSet(rawTree);
-    renderDrawerCategories();
-    renderDrawerStates();
-    renderDrawerStructural();
-    applyFilterAndRender();
-  } catch (err) {
-    console.error('Silent refresh failed:', err);
   }
 }
 

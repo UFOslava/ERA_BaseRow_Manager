@@ -3690,3 +3690,99 @@ body.ui-busy .toast-container {
   text-align: center;
   padding: 1rem 0;
 }
+
+/* TBD prices and manufacturers */
+.prob-badge.tbd {
+  background: rgba(234, 179, 8, 0.1);
+  color: #eab308;
+  border: 1px solid rgba(234, 179, 8, 0.35);
+  margin-left: 0.35rem;
+}
+
+.title-tbd {
+  display: none;
+  gap: 0.35rem;
+  align-items: center;
+  margin-left: 0.75rem;
+  vertical-align: middle;
+}
+
+.title-tbd .prob-badge.tbd {
+  margin-left: 0;
+}
+
+.btn-tbd .tbd-count {
+  margin-left: 0.35rem;
+  font-weight: 700;
+}
+
+.btn-tbd.has-tbd {
+  color: #eab308;
+  border-color: rgba(234, 179, 8, 0.45);
+}
+
+.modal-overlay .modal-content.tbd-modal-content {
+  max-width: 720px;
+  width: 95vw;
+}
+
+.tbd-intro {
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  margin: 0.5rem 0 1rem;
+}
+
+.tbd-modal-body {
+  max-height: 65vh;
+  overflow-y: auto;
+}
+
+.tbd-section-title {
+  font-size: 1rem;
+  margin: 0.75rem 0 0.5rem;
+}
+
+.tbd-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.tbd-entry {
+  display: flex;
+  gap: 1rem;
+  padding: 0.4rem 0.5rem;
+  cursor: pointer;
+  border-bottom: 1px solid var(--card-border);
+}
+
+.tbd-entry:hover,
+.tbd-entry:focus {
+  background: rgba(234, 179, 8, 0.08);
+  outline: none;
+}
+
+.tbd-entry-pn {
+  min-width: 9rem;
+  font-weight: 600;
+}
+
+.tbd-entry-desc {
+  color: var(--text-secondary);
+}
+
+.tbd-empty {
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+
+.prob-badge.old-rev {
+  background: rgba(234, 88, 12, 0.08);
+  color: var(--color-danger);
+  border: 1px solid rgba(234, 88, 12, 0.25);
+  margin-left: 0.35rem;
+}
+
+.title-tbd .prob-badge.old-rev {
+  margin-left: 0;
+}

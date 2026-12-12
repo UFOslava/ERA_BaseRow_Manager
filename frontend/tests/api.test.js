@@ -1,8 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
-  fetchBomTree, fetchItem, updateItem, fetchScanStatus, fetchRules, saveRules,
-  fetchProblemDefinitions, saveProblemDefinitions, fetchProblemDefinitionCount,
-  triggerRescan, fetchManufacturers, fetchManufacturer, createManufacturer, updateManufacturer, deleteManufacturer,
+  fetchBomTree, fetchItem, updateItem, fetchRules, saveRules,
+  fetchManufacturers, fetchManufacturer, createManufacturer, updateManufacturer, deleteManufacturer,
   fetchSuppliers, fetchSupplier, createSupplier, updateSupplier, deleteSupplier,
   fetchContacts, fetchContact, createContact, updateContact, deleteContact,
   uploadLogo, uploadDatasheet, fetchFlatItems, createAssembly, updateAssembly, deleteAssembly,
@@ -57,18 +56,6 @@ describe('API Service', () => {
     });
   });
 
-  it('fetchScanStatus returns scan status', async () => {
-    const mockStatus = { status: 'completed' };
-    fetch.mockResolvedValueOnce({
-      ok: true,
-      json: async () => mockStatus,
-    });
-
-    const result = await fetchScanStatus();
-    expect(result).toEqual(mockStatus);
-    expect(fetch).toHaveBeenCalledWith('http://localhost:5000/api/bom/scan-status');
-  });
-
   it('fetchRules returns rules config', async () => {
     const mockRules = { '10': { name: 'Raw Material', color: '#10b981' } };
     fetch.mockResolvedValueOnce({
@@ -94,59 +81,6 @@ describe('API Service', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(mockRules)
-    });
-  });
-
-  it('fetchProblemDefinitions returns definitions config', async () => {
-    const mockDefs = [{ id: 'rule_1', name: 'Rule 1', rule: {} }];
-    fetch.mockResolvedValueOnce({
-      ok: true,
-      json: async () => mockDefs
-    });
-
-    const result = await fetchProblemDefinitions();
-    expect(result).toEqual(mockDefs);
-    expect(fetch).toHaveBeenCalledWith('http://localhost:5000/api/bom/problem-definitions');
-  });
-
-  it('saveProblemDefinitions updates definitions config', async () => {
-    const mockDefs = [{ id: 'rule_1', name: 'Rule 1', rule: {} }];
-    fetch.mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ status: 'success' })
-    });
-
-    const result = await saveProblemDefinitions(mockDefs);
-    expect(result).toEqual({ status: 'success' });
-    expect(fetch).toHaveBeenCalledWith('http://localhost:5000/api/bom/problem-definitions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(mockDefs)
-    });
-  });
-
-  it('fetchProblemDefinitionCount returns count details', async () => {
-    const mockResponse = { id: 'rule_1', count: 5, status: 'completed' };
-    fetch.mockResolvedValueOnce({
-      ok: true,
-      json: async () => mockResponse
-    });
-
-    const result = await fetchProblemDefinitionCount('rule_1');
-    expect(result).toEqual(mockResponse);
-    expect(fetch).toHaveBeenCalledWith('http://localhost:5000/api/bom/problem-definitions/rule_1/count');
-  });
-
-  it('triggerRescan triggers rescan', async () => {
-    fetch.mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ status: 'running' })
-    });
-
-    const result = await triggerRescan();
-    expect(result).toEqual({ status: 'running' });
-    expect(fetch).toHaveBeenCalledWith('http://localhost:5000/api/bom/scan/rescan', {
-      method: 'POST'
     });
   });
 

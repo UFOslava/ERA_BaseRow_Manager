@@ -25,8 +25,7 @@ logger = logging.getLogger(__name__)
 class RowCacheMiddleware:
     """
     Runs each request in one row-cache scope, so a Baserow table is fetched at most once per
-    request until the request writes. Background threads started by a request (the problem
-    scanner) and streamed response bodies run outside the scope and read live data.
+    request until the request writes. Background threads started by a request and streamed response bodies run outside the scope and read live data.
     """
 
     def __init__(self, wsgi_app):
@@ -204,6 +203,21 @@ def create_app(db_path=None):
                 items = client.get_items()
                 if limit:
                     items = items[:limit]
+            # Every request runs in a row cache scope, so these full-table reads are not repeated.
+            try:
+                from app.tbd import tbd_by_id
+                tbd_flags = tbd_by_id(
+                    raw_client._get_all_rows(raw_client.table_bom),
+                    raw_client._get_all_rows(raw_client.table_assembly),
+                )
+            except Exception:
+                logger.exception("Could not work out TBD flags for the item list")
+                tbd_flags = {}
+            try:
+                old_rev = raw_client.markers.old_rev(raw_client)
+            except Exception:
+                logger.exception("Could not work out Old rev markers for the item list")
+                old_rev = {}
 
             result = [{
                 "id": item["id"],
@@ -218,7 +232,9 @@ def create_app(db_path=None):
                 "State": item.get("State"),
                 "Full PN": item.get("Full PN"),
                 "Purchase UoM": item.get("Purchase UoM", []),
-                "Consumption UoM": item.get("Consumption UoM", [])
+                "Consumption UoM": item.get("Consumption UoM", []),
+                "tbd": tbd_flags.get(item["id"]) if isinstance(tbd_flags, dict) else None,
+                "old_rev": old_rev.get(item["id"], []) if isinstance(old_rev, dict) else [],
             } for item in items]
             return jsonify(result)
         except Exception as e:
@@ -254,8 +270,15 @@ def create_app(db_path=None):
             from openpyxl.drawing.image import Image as OpenpyxlImage
             from PIL import Image as PILImage
 
+            from app.tbd import tbd_by_id
             item = client.get_item(item_id)
             contained_items = item.get("contained_items", [])
+            tbd_flags = tbd_by_id(
+                raw_client._get_all_rows(raw_client.table_bom),
+                raw_client._get_all_rows(raw_client.table_assembly),
+            )
+            tbd_fill = PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_type="solid")
+            tbd_lines = 0
             
             # Create Workbook
             wb = openpyxl.Workbook()
@@ -351,6 +374,10 @@ def create_app(db_path=None):
                         price_val = float(price_raw)
                     except (ValueError, TypeError):
                         price_val = None
+                # 0 is "not known yet", never "free" (see app/tbd.py)
+                if price_val is not None and price_val <= 0:
+                    price_val = None
+                price_tbd = bool(tbd_flags.get(child.get("id"), {}).get("price"))
                 
                 # ERA PN & Rev
                 full_pn = child.get("Full PN") or child.get("part_number") or ""
@@ -388,6 +415,12 @@ def create_app(db_path=None):
                     
                     total_price_sum += subtotal_val
                     has_any_price = True
+                elif price_tbd:
+                    tbd_lines += 1
+                    for col_idx in (6, 7):
+                        ws.cell(row=row_num, column=col_idx, value="TBD")
+                        ws.cell(row=row_num, column=col_idx).alignment = data_align_center
+                        ws.cell(row=row_num, column=col_idx).fill = tbd_fill
                 else:
                     ws.cell(row=row_num, column=6, value="N/A")
                     ws.cell(row=row_num, column=6).alignment = data_align_center
@@ -434,7 +467,10 @@ def create_app(db_path=None):
                 bottom=Side(style='double', color='000000')
             )
             
-            total_label_cell = ws.cell(row=row_num, column=4, value="Total Sum")
+            total_label = "Total Sum"
+            if tbd_lines:
+                total_label = f"Total Sum (incomplete: {tbd_lines} {'line' if tbd_lines == 1 else 'lines'} with TBD price)"
+            total_label_cell = ws.cell(row=row_num, column=4, value=total_label)
             total_label_cell.font = Font(name=font_family, size=10, bold=True)
             total_label_cell.alignment = Alignment(horizontal="right", vertical="center")
             total_label_cell.border = double_bottom
@@ -475,6 +511,20 @@ def create_app(db_path=None):
             )
         except Exception as e:
             logger.exception("Error exporting BOM to Excel")
+            return jsonify({"error": str(e)}), 500
+
+    # ---- TBD prices and manufacturers: the list to work through ----
+    @app.route('/api/bom/tbd', methods=['GET'])
+    def get_tbd_items():
+        try:
+            from app.tbd import tbd_summary, old_rev_summary
+            bom_rows = raw_client._get_all_rows(raw_client.table_bom)
+            assembly_rows = raw_client._get_all_rows(raw_client.table_assembly)
+            summary = tbd_summary(bom_rows, assembly_rows)
+            summary.update(old_rev_summary(bom_rows, assembly_rows))
+            return jsonify(summary)
+        except Exception as e:
+            logger.exception("Error listing TBD items")
             return jsonify({"error": str(e)}), 500
 
     # ---- Production requirements: how much of each item the production targets need ----
@@ -688,13 +738,6 @@ def create_app(db_path=None):
             logger.exception("Error adding item revision")
             return jsonify({"error": str(e)}), 500
 
-    @app.route('/api/bom/scan-status', methods=['GET'])
-    def get_scan_status():
-        try:
-            return jsonify({"status": client.scanner.status})
-        except Exception as e:
-            return jsonify({"error": str(e)}), 500
-
     @app.route('/api/bom/rules', methods=['GET'])
     def get_rules():
         try:
@@ -738,48 +781,6 @@ def create_app(db_path=None):
                 return jsonify({"status": "success", "templates": client.load_templates()})
             else:
                 return jsonify({"error": "Failed to save templates"}), 500
-        except Exception as e:
-            return jsonify({"error": str(e)}), 500
-
-    @app.route('/api/bom/problem-definitions', methods=['GET'])
-    def get_problem_definitions():
-        try:
-            return jsonify(client.scanner.load_definitions())
-        except Exception as e:
-            return jsonify({"error": str(e)}), 500
-
-    @app.route('/api/bom/problem-definitions', methods=['POST'])
-    def update_problem_definitions():
-        try:
-            data = request.json
-            success = client.scanner.save_definitions(data)
-            if success:
-                client.scanner.reset()
-                client.scanner.start_scan(raw_client)
-                return jsonify({"status": "success", "definitions": client.scanner.load_definitions()})
-            else:
-                return jsonify({"error": "Failed to save problem definitions"}), 500
-        except Exception as e:
-            return jsonify({"error": str(e)}), 500
-
-    @app.route('/api/bom/problem-definitions/<string:definition_id>/count', methods=['GET'])
-    def get_definition_count(definition_id):
-        try:
-            if client.scanner.status == "pending":
-                client.scanner.start_scan(raw_client)
-            count, status = client.scanner.get_problem_count(definition_id)
-            if status == "not_found":
-                return jsonify({"id": definition_id, "count": None, "status": "unsaved"}), 404
-            return jsonify({"id": definition_id, "count": count, "status": status})
-        except Exception as e:
-            return jsonify({"error": str(e)}), 500
-
-    @app.route('/api/bom/scan/rescan', methods=['POST'])
-    def trigger_rescan():
-        try:
-            client.scanner.reset()
-            client.scanner.start_scan(raw_client)
-            return jsonify({"status": "running"})
         except Exception as e:
             return jsonify({"error": str(e)}), 500
 

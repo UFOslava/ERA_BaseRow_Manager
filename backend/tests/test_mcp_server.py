@@ -13,7 +13,6 @@ GREEN_ASSESSMENT = {
 }
 
 
-
 @pytest.fixture
 def mock_client():
     client = MagicMock()
@@ -225,15 +224,6 @@ def mock_client():
             "Instruction Text": "Place PCBA on chassis and secure with 4 screws",
             "Photo": [{"url": "http://step1.png"}],
             "Toll Map": json.dumps([{"id": 2, "quantity": 1, "toll": True}, {"id": 3, "quantity": 4, "toll": True}])
-        }
-    ]
-
-    client.scanner.load_definitions.return_value = [
-        {
-            "id": "missing_datasheet",
-            "name": "Missing Datasheet",
-            "severity": "warning",
-            "condition": {"field": "Datasheet", "operator": "is_empty", "value": ""}
         }
     ]
 
@@ -1169,14 +1159,14 @@ def test_get_item_details_child_components_description(mock_client):
     asyncio.run(_test())
 
 
-def test_get_bom_tree_problems_count_null(mock_client):
+def test_get_bom_tree_has_no_problems_count(mock_client):
     async def _test():
         server = create_mcp_server(mock_client)
 
-        # Full mode: problems_count must be null (None), not false 0
+        # Full mode: the retired problems finder's count is gone
         res_full = await server.call_tool("get_bom_tree", {"part_number_or_id": "ASY-TOP-001", "compact": False})
         data_full = json.loads(res_full.content[0].text)
-        assert data_full.get("problems_count") is None
+        assert "problems_count" not in data_full
 
         # Compact mode: problems_count must be dropped
         res_compact = await server.call_tool("get_bom_tree", {"part_number_or_id": "ASY-TOP-001", "compact": True})
@@ -1628,120 +1618,6 @@ def test_inventory_summary_collapsed_revisions(mock_client):
     asyncio.run(_test())
 
 
-def test_problem_scanner_stale_revision_rule(monkeypatch):
-    from app.baserow_client import ProblemScanner, BaserowClient, evaluate_condition
-    import time
-
-    # 1. Test evaluate_condition with has_stale_revision and aliases
-    row = {"id": 1, "Part Number": "TEST-01"}
-    for alias in ("has_stale_revision", "Has Stale Revision", "has_stale_revision_refs", "stale_revision"):
-        cond = {"field": alias, "operator": "equals", "value": "true"}
-        assert evaluate_condition(row, cond, has_children=True, has_stale_revision=True) is True
-        assert evaluate_condition(row, cond, has_children=True, has_stale_revision=False) is False
-        assert evaluate_condition(row, cond, has_children=False, has_stale_revision=False) is False
-
-    # 2. Test ProblemScanner scan with real definition
-    client = BaserowClient()
-    orig_sleep = time.sleep
-    monkeypatch.setattr("app.baserow_client.time.sleep", lambda x: None)
-
-    # 3 assemblies:
-    # - 100: Clean top assembly (contains subassembly 200, which has instructions)
-    # - 200: Subassembly with stale WI toll (BOM child is A-001 Rev.B (id 11), toll is A-001 Rev.A (id 10))
-    # - 300: Subassembly with stale BOM edge (BOM child is A-001 Rev.A (id 10))
-    # Terminal items:
-    # - 10: A-001 Rev.A (Finish Stock)
-    # - 11: A-001 Rev.B (Production Use -> current)
-    # - 2: PCBA-001 (Production Use)
-    bom_rows = [
-        {"id": 100, "Part Number": "ASY-TOP", "Full PN": "ASY-TOP Rev.A", "State": {"value": "Production Use"}},
-        {"id": 200, "Part Number": "ASY-STALE-TOLL", "Full PN": "ASY-STALE-TOLL Rev.A", "State": {"value": "Production Use"}},
-        {"id": 300, "Part Number": "ASY-STALE-EDGE", "Full PN": "ASY-STALE-EDGE Rev.A", "State": {"value": "Production Use"}},
-        {"id": 10, "Part Number": "A-001", "Revision": "A", "Full PN": "A-001 Rev.A", "State": {"value": "Finish Stock"}},
-        {"id": 11, "Part Number": "A-001", "Revision": "B", "Full PN": "A-001 Rev.B", "State": {"value": "Production Use"}},
-        {"id": 2, "Part Number": "PCBA-001", "Revision": "1", "Full PN": "PCBA-001 Rev.1", "State": {"value": "Production Use"}},
-    ]
-
-    assembly_rows = [
-        # 100 contains 200 (qty 1) and 2 (qty 1)
-        {"id": 1, "Item": [{"id": 100}], "Contains": [{"id": 200}], "Amount of Times": 1},
-        {"id": 2, "Item": [{"id": 100}], "Contains": [{"id": 2}], "Amount of Times": 1},
-        # 200 contains 11 (qty 1)
-        {"id": 3, "Item": [{"id": 200}], "Contains": [{"id": 11}], "Amount of Times": 1},
-        # 300 contains 10 (qty 1) -> Stale BOM edge (10 is Rev.A, current is Rev.B)
-        {"id": 4, "Item": [{"id": 300}], "Contains": [{"id": 10}], "Amount of Times": 1},
-    ]
-
-    instruction_rows = [
-        # 100 instructions: clean toll to 200 and 2
-        {
-            "id": 1001,
-            "Parent Item": [{"id": 100}],
-            "Set Index": 1,
-            "Photo": [{"url": "http://photo.png"}],
-            "Toll Map": json.dumps([
-                {"edge_id": 1, "item_id": 200, "toll": True, "qty": 1.0},
-                {"edge_id": 2, "item_id": 2, "toll": True, "qty": 1.0},
-            ])
-        },
-        # 200 instructions: stale toll to 10 (Rev.A) while BOM requires 11 (Rev.B)
-        {
-            "id": 2001,
-            "Parent Item": [{"id": 200}],
-            "Set Index": 1,
-            "Photo": [{"url": "http://photo.png"}],
-            "Toll Map": json.dumps([
-                {"edge_id": None, "item_id": 10, "toll": True, "qty": 1.0}
-            ])
-        },
-        # 300 instructions: toll to 10
-        {
-            "id": 3001,
-            "Parent Item": [{"id": 300}],
-            "Set Index": 1,
-            "Photo": [{"url": "http://photo.png"}],
-            "Toll Map": json.dumps([
-                {"edge_id": 4, "item_id": 10, "toll": True, "qty": 1.0}
-            ])
-        }
-    ]
-
-    def mock_get_all_rows(table_id, params=None):
-        if str(table_id) == str(client.table_bom):
-            return bom_rows
-        elif str(table_id) == str(client.table_assembly):
-            return assembly_rows
-        elif str(table_id) == str(client.table_instructions):
-            return instruction_rows
-        return []
-
-    monkeypatch.setattr(client, "_get_all_rows", mock_get_all_rows)
-
-    scanner = ProblemScanner()
-    defs = [
-        {
-            "id": "stale_revision_reference",
-            "name": "Stale Revision Reference",
-            "rule": {"field": "has_stale_revision", "operator": "equals", "value": "true"}
-        }
-    ]
-    monkeypatch.setattr(scanner, "load_definitions", lambda: defs)
-    scanner.start_scan(client)
-    if scanner.thread:
-        scanner.thread.join(timeout=5.0)
-
-    assert scanner.status == "completed"
-
-    # ASY-STALE-TOLL (id 200) has stale WI toll -> Stale Revision Reference
-    assert "Stale Revision Reference" in scanner.problems.get(200, [])
-
-    # ASY-STALE-EDGE (id 300) has stale BOM edge -> Stale Revision Reference
-    assert "Stale Revision Reference" in scanner.problems.get(300, [])
-
-    # ASY-TOP (id 100) is clean in its assembly scope -> NO Stale Revision Reference
-    assert "Stale Revision Reference" not in scanner.problems.get(100, [])
-
-
 def test_purchase_kit_surface(mock_client):
     async def _test():
         server = create_mcp_server(mock_client)
@@ -1792,11 +1668,6 @@ def test_purchase_kit_surface(mock_client):
         assert search_non_kit_item["purchase_kit"] is False
 
     asyncio.run(_test())
-
-
-
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -3015,7 +2886,7 @@ def test_baserow_client_add_revision_edge_repointing_and_uom_preservation():
         "Superseded": [9], "Development": [7], "EOL": [4]
     }.get(s, [1]))
     mock_client.get_select_options = MagicMock(return_value=[{"id": 501, "value": "Scrap"}])
-    mock_client.scanner = MagicMock()
+    mock_client.markers = MagicMock()
 
     # Mock _request for GET (src_item), POST (create new item), PATCH (repointing & EOL)
     new_item_created = {
@@ -3445,8 +3316,6 @@ def test_create_bom_edge_tool_with_baserow_client_wire_coercion():
         assert "Amount of Times must be a whole number (the Assembly table field has 0 decimal places); got 2.5." in data_frac["error"]
 
     asyncio.run(_test())
-
-
 
 
 # ---------------------------------------------------------------------------

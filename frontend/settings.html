@@ -64,9 +64,6 @@
             <li class="tab-item" data-tab="categories">
               <i class="fa-solid fa-tags"></i> PN Categories & Colors
             </li>
-            <li class="tab-item" data-tab="problems">
-              <i class="fa-solid fa-triangle-exclamation"></i> Problem Definitions
-            </li>
             <li class="tab-item" data-tab="production">
               <i class="fa-solid fa-industry"></i> Production Targets
             </li>
@@ -137,7 +134,7 @@
                     <ul style="list-style: none; padding: 0; margin: 0.5rem 0 0 0; font-size: 0.82rem; color: var(--text-primary); line-height: 1.6;">
                       <li><i class="fa-solid fa-check" style="color: #4ade80; margin-right: 0.4rem;"></i> Read and write BOM items, assemblies & instructions</li>
                       <li><i class="fa-solid fa-check" style="color: #4ade80; margin-right: 0.4rem;"></i> High-speed cached row querying & updates</li>
-                      <li><i class="fa-solid fa-check" style="color: #4ade80; margin-right: 0.4rem;"></i> Problem scans & Work Instruction exports</li>
+                      <li><i class="fa-solid fa-check" style="color: #4ade80; margin-right: 0.4rem;"></i> Work Instruction exports</li>
                     </ul>
                   </div>
                 </div>
@@ -245,19 +242,6 @@
               <!-- Prefix rules rendered dynamically here -->
             </div>
             <button id="btn-add-rule" class="btn btn-secondary" style="margin-top: 1.5rem;">+ Add New Prefix Rule</button>
-          </div>
-
-          <!-- Problem Definitions Config Content -->
-          <div class="tab-content" id="tab-problems" style="display: none;">
-            <h2>Problem Definitions Builder</h2>
-            <p class="tab-description">Define conditions checked asynchronously by the backend. Logic groups (AND/OR) can evaluate Baserow fields and properties.</p>
-            <div id="problems-editor-container" class="problems-editor-container">
-              <!-- Problem rules rendered dynamically here -->
-            </div>
-            <div class="problem-actions-footer" style="margin-top: 1.5rem; display: flex; gap: 1rem;">
-              <button id="btn-add-problem" class="btn btn-secondary">+ Add New Problem Definition</button>
-              <button id="btn-rescan-bom" class="btn btn-secondary"><i class="fa-solid fa-rotate"></i> Rescan BOM Problems</button>
-            </div>
           </div>
 
           <!-- Production Targets Content -->

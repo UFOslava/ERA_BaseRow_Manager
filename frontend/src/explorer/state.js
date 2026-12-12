@@ -55,7 +55,6 @@ export let currentActionItems = [];
 export let currentToolSlots = [];
 
 // --- Filters, default view and counts ---
-export let scanPollingInterval = null;
 export let categoryRules = {};
 export let disabledCategories = new Set();
 export let disabledStates = new Set();
@@ -83,7 +82,7 @@ export let filterHasChildren = null; // null=any, true=must have children, false
 export let currentViewMode = 'nested'; // 'nested' or 'flat'
 export let parentCountsMap = new Map(); // itemId -> Set of parentIds
 export let itemHasChildrenSet = new Set(); // itemId
-export let problemsCountMap = new Map(); // itemId -> problems_count
+export let markersMap = new Map(); // itemId -> { tbd: { price, manufacturer }, old_rev: [...] } (from the tree)
 
 // --- Setters ---
 export function setRawTree(value) { rawTree = value; }
@@ -115,7 +114,6 @@ export function setStepPhotoUpload(value) { stepPhotoUpload = value; }
 export function setInsertStepAtIndex(value) { insertStepAtIndex = value; }
 export function setCurrentActionItems(value) { currentActionItems = value; }
 export function setCurrentToolSlots(value) { currentToolSlots = value; }
-export function setScanPollingInterval(value) { scanPollingInterval = value; }
 export function setCategoryRules(value) { categoryRules = value; }
 export function setDisabledCategories(value) { disabledCategories = value; }
 export function setDisabledStates(value) { disabledStates = value; }
@@ -129,4 +127,4 @@ export function setFilterHasChildren(value) { filterHasChildren = value; }
 export function setCurrentViewMode(value) { currentViewMode = value; }
 export function setParentCountsMap(value) { parentCountsMap = value; }
 export function setItemHasChildrenSet(value) { itemHasChildrenSet = value; }
-export function setProblemsCountMap(value) { problemsCountMap = value; }
+export function setMarkersMap(value) { markersMap = value; }
