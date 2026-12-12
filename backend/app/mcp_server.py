@@ -2294,6 +2294,38 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
             return json.dumps({"error": f"Failed to get parent assemblies: {str(e)}"})
 
     @tool()
+    def get_production_requirements(part_number_or_id: str = "", refresh: bool = False) -> str:
+        """
+        How much of an item the configured production targets need (for example 20 Nova tips and
+        5 Novas): one row per target that uses the item, with the quantity per target unit and the
+        total, in the item's Purchase UoM. Uses the same quantities as the Inventory Requirement
+        Report. Without part_number_or_id, lists the production targets instead. Targets are set
+        on an item's page or in Settings.
+
+        Args:
+            part_number_or_id: Part Number, Full PN or row ID of the item. Empty lists the targets.
+            refresh: Recalculate first (waits up to 60 s) instead of using the stored results.
+        """
+        try:
+            from app.production_requirements import get_requirements
+            reqs = get_requirements()
+            if refresh or reqs.results is None:
+                reqs.reset()
+                reqs.start(raw_client)
+                reqs.wait(60)
+            if not str(part_number_or_id or "").strip():
+                return json.dumps(reqs.summary(raw_client), indent=2)
+            item = _find_item_by_pn_or_id(client, part_number_or_id)
+            if not item:
+                return json.dumps({"error": f"Item '{part_number_or_id}' not found."})
+            result = reqs.for_item(item["id"], raw_client)
+            result["full_pn"] = item.get("Full PN") or item.get("Part Number")
+            return json.dumps(result, indent=2)
+        except Exception as e:
+            logger.exception("MCP tool 'get_production_requirements' failed")
+            return json.dumps({"error": f"Failed to get production requirements: {str(e)}"})
+
+    @tool()
     @write_tool("create_bom_edge")
     def create_bom_edge(
         parent_part_number_or_id: str,

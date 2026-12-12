@@ -43,6 +43,7 @@ _AUDITED_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 _NOT_AUDITED = {
     ("POST", "/api/auth/test"),
     ("POST", "/api/bom/scan/rescan"),
+    ("POST", "/api/bom/production-requirements/recalculate"),
     ("POST", "/api/bom/items/<int:item_id>/instruction-sets/<int:set_index>/export-wi"),
 }
 
@@ -474,6 +475,64 @@ def create_app(db_path=None):
             )
         except Exception as e:
             logger.exception("Error exporting BOM to Excel")
+            return jsonify({"error": str(e)}), 500
+
+    # ---- Production requirements: how much of each item the production targets need ----
+    from app.production_requirements import get_requirements
+    app.extensions["era_requirements_client"] = raw_client
+
+    @app.route('/api/bom/items/<int:item_id>/production-requirements', methods=['GET'])
+    def get_item_production_requirements(item_id):
+        try:
+            return jsonify(get_requirements().for_item(item_id, raw_client))
+        except Exception as e:
+            logger.exception("Error reading production requirements")
+            return jsonify({"error": str(e)}), 500
+
+    @app.route('/api/bom/production-targets', methods=['GET'])
+    def get_production_targets():
+        try:
+            return jsonify(get_requirements().summary(raw_client))
+        except Exception as e:
+            logger.exception("Error reading production targets")
+            return jsonify({"error": str(e)}), 500
+
+    @app.route('/api/bom/production-targets', methods=['POST'])
+    def save_production_targets():
+        """Body: {"targets": [{"item_id", "quantity"}]} replaces the list, or
+        {"item_id", "quantity"} sets one target (quantity 0 removes it)."""
+        try:
+            body = request.get_json(silent=True) or {}
+            reqs = get_requirements()
+            if isinstance(body, dict) and "targets" in body:
+                targets = body["targets"]
+            elif isinstance(body, dict) and "item_id" in body:
+                try:
+                    item_id = int(body.get("item_id"))
+                except (TypeError, ValueError):
+                    return jsonify({"error": "item_id must be an integer"}), 400
+                targets = [t for t in reqs.load_targets() if t["item_id"] != item_id]
+                targets.append({"item_id": item_id, "quantity": body.get("quantity")})
+            else:
+                return jsonify({"error": "send {targets: [...]} or {item_id, quantity}"}), 400
+            saved, err = reqs.save_targets(targets)
+            if err:
+                return jsonify({"error": err}), 400
+            reqs.reset()
+            reqs.start(raw_client)
+            return jsonify({"status": "success", "targets": saved})
+        except Exception as e:
+            logger.exception("Error saving production targets")
+            return jsonify({"error": str(e)}), 500
+
+    @app.route('/api/bom/production-requirements/recalculate', methods=['POST'])
+    def recalculate_production_requirements():
+        try:
+            reqs = get_requirements()
+            reqs.reset()
+            reqs.start(raw_client)
+            return jsonify({"status": "running"})
+        except Exception as e:
             return jsonify({"error": str(e)}), 500
 
     @app.route('/api/bom/items/<int:item_id>/inventory-report', methods=['GET'])

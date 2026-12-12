@@ -60,6 +60,7 @@ import {
   applyRevisionTagStateColor, getItemState, getParentAssemblyCount, getRevisionsForPN, getStateColor, getViewMode,
   renderFlatBomRow, renderFlatBomTable, renderTreeTable, setViewMode, sortTreeNodesRecursively, updateParentCounts
 } from './explorer/tree.js';
+import { initProductionRequirements } from './explorer/production-requirements.js';
 import { setButtonLoading, showConfirmModal, showLoadingToast, showToast, withBusy } from './explorer/ui.js';
 import {
   evaluateInstructionText, initInstructionEventListeners, loadInstructionSetsForItem, openAssemblyInstructionsView, openInstructionStepModal, renderInstructionSetDetailsView,
@@ -763,6 +764,7 @@ if (typeof document !== 'undefined') {
   document.addEventListener('DOMContentLoaded', () => {
     init();
     initInstructionEventListeners();
+    initProductionRequirements();
   });
 }
 

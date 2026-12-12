@@ -322,6 +322,23 @@
         </div>
       </div>
 
+      <!-- Production Requirements: what the production targets need of this item -->
+      <div id="production-requirements" class="card details-panel" style="margin-top: 2rem;">
+        <div class="production-req-header">
+          <div>
+            <h2 style="margin: 0;">Production Requirements</h2>
+            <div id="production-requirements-status" class="production-req-status"></div>
+          </div>
+          <div class="production-req-controls">
+            <label for="input-production-target" title="How many of this item the workshop plans to deliver. Every part below it is counted for this target.">Production target</label>
+            <input type="number" id="input-production-target" class="form-input" min="0" step="any" placeholder="0">
+            <button id="btn-save-production-target" class="btn btn-secondary btn-sm" type="button"><i class="fa-solid fa-floppy-disk"></i> Set</button>
+            <button id="btn-recalculate-production" class="btn btn-secondary btn-sm" type="button" title="Recalculate now"><i class="fa-solid fa-rotate"></i></button>
+          </div>
+        </div>
+        <div id="production-requirements-body"></div>
+      </div>
+
     </div>
   </main>
 

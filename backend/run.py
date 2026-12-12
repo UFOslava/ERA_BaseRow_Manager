@@ -97,6 +97,14 @@ def main():
 
     from app.main import create_app
     app = create_app()
+    # Production requirements are recalculated on startup (and later when targets or the BOM change).
+    try:
+        from app.production_requirements import get_requirements
+        req_client = app.extensions.get("era_requirements_client")
+        if req_client is not None and req_client.token and req_client.table_bom:
+            get_requirements().start(req_client)
+    except Exception as e:
+        print(f"[ERA ERP] Warning: production requirements not calculated on startup: {e}")
     debug_flag = bool(args.debug) and not args.no_debug
     # When MCP is spawned in background, avoid dual-spawning under werkzeug reloader
     app.run(host=args.host, port=args.port, debug=debug_flag, use_reloader=False if not args.no_mcp else debug_flag)

@@ -10,6 +10,145 @@ import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
 
+# ---------------------------------------------------------------------------
+# Shared calculation helpers. The report below and the production requirements
+# (app/production_requirements.py) both use these, so the two always agree.
+# ---------------------------------------------------------------------------
+
+def item_full_pn(part) -> str:
+    """'Full PN' of an item row, else 'Part Number Rev.X', else ''."""
+    if not part:
+        return ""
+    value = part.get("Full PN")
+    if value:
+        return str(value).strip()
+    pn = part.get("Part Number", "")
+    rev = part.get("Revision", "")
+    if rev:
+        return f"{pn} Rev.{rev}"
+    return str(pn) if pn else ""
+
+
+def item_sourced_by(part) -> str:
+    if not part:
+        return ""
+    sb = part.get("Sourced By")
+    if isinstance(sb, dict):
+        return sb.get("value", "")
+    if isinstance(sb, str):
+        return sb
+    return ""
+
+
+def item_unit_price(part):
+    """Price of one unit: 'Price per unit' (or 'Price') divided by 'Lot Size' when that is set."""
+    if not part:
+        return None
+    p = part.get("Price per unit") if part.get("Price per unit") is not None else part.get("Price")
+    if p is not None and str(p).strip() != "":
+        try:
+            base_price = float(p)
+            lot_size = part.get("Lot Size")
+            if lot_size is not None and str(lot_size).strip() != "":
+                try:
+                    ls_val = float(lot_size)
+                    if ls_val > 0:
+                        return base_price / ls_val
+                except (ValueError, TypeError):
+                    pass
+            return base_price
+        except (ValueError, TypeError):
+            return None
+    return None
+
+
+def edge_base_quantity(edge) -> float:
+    """Base-unit quantity of one assembly edge: 'Amount of Times' (default 1) x 'Measurement' when > 0."""
+    q_val = edge.get("Amount of Times")
+    try:
+        qty = float(q_val) if q_val is not None and str(q_val).strip() != "" else 1.0
+    except (ValueError, TypeError):
+        qty = 1.0
+    # Measurement is already stored in base units
+    meas = edge.get("Measurement")
+    if meas is not None:
+        try:
+            m_val = float(meas)
+            if m_val > 0:
+                qty = qty * m_val
+        except (ValueError, TypeError):
+            pass
+    return qty
+
+
+def build_parent_to_children(assembly_rows):
+    """parent_id -> [{"child_id", "quantity" (base units), "measurement", "measurement_uom", "pcb_symbol", "edge_id"}]."""
+    parent_to_children = {}
+    for edge in assembly_rows:
+        p_list = edge.get("Item")
+        c_list = edge.get("Contains")
+        if p_list and c_list and isinstance(p_list, list) and isinstance(c_list, list):
+            pid = p_list[0].get("id")
+            cid = c_list[0].get("id")
+            if pid is not None and cid is not None:
+                parent_to_children.setdefault(pid, []).append({
+                    "child_id": cid,
+                    "quantity": edge_base_quantity(edge),
+                    "measurement": edge.get("Measurement"),
+                    "measurement_uom": edge.get("Measurement UoM"),
+                    "pcb_symbol": edge.get("PCB Symbol"),
+                    "edge_id": edge.get("id")
+                })
+    return parent_to_children
+
+
+def purchase_uom(part, uom_map):
+    """The UoM row of an item's 'Purchase UoM', or {}."""
+    purchase_uom_list = (part or {}).get("Purchase UoM") or []
+    if purchase_uom_list and isinstance(purchase_uom_list[0], dict):
+        return uom_map.get(purchase_uom_list[0].get("id"), {}) or {}
+    return {}
+
+
+def purchase_qty(part, base_qty, uom_map):
+    """Convert a base-unit quantity into the item's purchase UoM."""
+    if not part:
+        return base_qty
+    div = 1.0
+    raw_mult = purchase_uom(part, uom_map).get("Multiplier to Base")
+    if raw_mult:
+        try:
+            div = float(raw_mult)
+        except (ValueError, TypeError):
+            pass
+    return base_qty / div if div != 0 else base_qty
+
+
+def consumption_per_unit(root_id, parent_to_children, bom_map):
+    """
+    How much of every item one unit of root_id consumes, in base units, keyed by item id.
+    Walks the whole tree below root_id and counts every item on the way, sub-assemblies and
+    purchase-kit contents included. Like the report, it does not look inside a Blackbox
+    (its parts are not built or bought separately) and it stops at a cycle.
+    """
+    totals = {}
+
+    def walk(current_id, multiplier, path):
+        if current_id in path:
+            return
+        for rel in parent_to_children.get(current_id, []):
+            cid = rel["child_id"]
+            qty = rel["quantity"] * multiplier
+            totals[cid] = totals.get(cid, 0.0) + qty
+            child = bom_map.get(cid, {})
+            if not child.get("Blackbox") and parent_to_children.get(cid):
+                walk(cid, qty, path | {current_id})
+
+    walk(root_id, 1.0, frozenset())
+    return totals
+
+
+
 def generate_inventory_report(client, item_id: int, target_build_qty: float = 1.0) -> io.BytesIO:
     """
     Builds the 2-tab Inventory Requirement Report Excel workbook for item_id.
@@ -26,100 +165,19 @@ def generate_inventory_report(client, item_id: int, target_build_qty: float = 1.
     if not root_item:
         raise ValueError(f"Item #{item_id} not found in BOM database.")
 
-    # Helper for formatted Full PN
     def get_full_pn(part):
-        if not part:
-            return ""
-        full_pn = part.get("Full PN")
-        if full_pn:
-            return str(full_pn).strip()
-        pn = part.get("Part Number", "")
-        rev = part.get("Revision", "")
-        if rev:
-            return f"{pn} Rev.{rev}"
-        return str(pn) if pn else ""
+        return item_full_pn(part)
 
     def get_sourced_by(part):
-        if not part:
-            return ""
-        sb = part.get("Sourced By")
-        if isinstance(sb, dict):
-            return sb.get("value", "")
-        if isinstance(sb, str):
-            return sb
-        return ""
+        return item_sourced_by(part)
 
     def get_price(part):
-        if not part:
-            return None
-        p = part.get("Price per unit") if part.get("Price per unit") is not None else part.get("Price")
-        if p is not None and str(p).strip() != "":
-            try:
-                base_price = float(p)
-                lot_size = part.get("Lot Size")
-                if lot_size is not None and str(lot_size).strip() != "":
-                    try:
-                        ls_val = float(lot_size)
-                        if ls_val > 0:
-                            return base_price / ls_val
-                    except (ValueError, TypeError):
-                        pass
-                return base_price
-            except (ValueError, TypeError):
-                return None
-        return None
+        return item_unit_price(part)
 
-    # Build parent -> children map
-    parent_to_children = {}
-    for edge in assembly_rows:
-        p_list = edge.get("Item")
-        c_list = edge.get("Contains")
-        if p_list and c_list and isinstance(p_list, list) and isinstance(c_list, list):
-            pid = p_list[0].get("id")
-            cid = c_list[0].get("id")
-            if pid is not None and cid is not None:
-                q_val = edge.get("Amount of Times")
-                try:
-                    qty = float(q_val) if q_val is not None and str(q_val).strip() != "" else 1.0
-                except (ValueError, TypeError):
-                    qty = 1.0
-                
-                # Measurement is already stored in base units
-                meas = edge.get("Measurement")
-                if meas is not None:
-                    try:
-                        m_val = float(meas)
-                        if m_val > 0:
-                            qty = qty * m_val
-                    except (ValueError, TypeError):
-                        pass
-
-                if pid not in parent_to_children:
-                    parent_to_children[pid] = []
-                parent_to_children[pid].append({
-                    "child_id": cid,
-                    "quantity": qty,
-                    "measurement": edge.get("Measurement"),
-                    "measurement_uom": edge.get("Measurement UoM"),
-                    "pcb_symbol": edge.get("PCB Symbol"),
-                    "edge_id": edge.get("id")
-                })
+    parent_to_children = build_parent_to_children(assembly_rows)
 
     def to_purchase_qty(part, base_qty):
-        if not part:
-            return base_qty
-        purchase_uom_list = part.get("Purchase UoM", [])
-        div = 1.0
-        if purchase_uom_list:
-            p_uom_id = purchase_uom_list[0].get("id")
-            p_rec = uom_map.get(p_uom_id, {})
-            raw_mult = p_rec.get("Multiplier to Base")
-            if raw_mult:
-                try:
-                    div = float(raw_mult)
-                except (ValueError, TypeError):
-                    pass
-        return base_qty / div if div != 0 else base_qty
+        return purchase_qty(part, base_qty, uom_map)
 
     # 2. Traverse hierarchy for Nested BOM (Tab 1) and Flat BOM (Tab 2)
     nested_items = []

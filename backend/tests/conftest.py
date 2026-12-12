@@ -73,3 +73,13 @@ def cleanup_test_logs():
             shutil.rmtree(test_log_dir)
         except Exception:
             pass
+
+
+@pytest.fixture(autouse=True)
+def isolated_data_dir(tmp_path, monkeypatch):
+    """Production targets and stored requirements go to a temporary data dir, never the repo."""
+    from app import production_requirements
+    monkeypatch.setenv("ERA_DATA_DIR", str(tmp_path / "data"))
+    production_requirements.reset_shared()
+    yield
+    production_requirements.reset_shared()
