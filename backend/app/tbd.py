@@ -12,7 +12,8 @@ Which items need a price of their own:
   blackbox): its cost is the sum of its parts;
 - not a part that only ever comes inside purchase kits or blackboxes (it is paid for with them).
 
-Which items have a TBD manufacturer: the same test as the "missing_manufacturer" problem rule.
+Which items have a TBD manufacturer: only a TBD placeholder manufacturer, or a 20-/40- COTS part
+with an MPN or source link but no manufacturer (the test of the retired "missing_manufacturer" rule).
 """
 
 from collections import defaultdict
@@ -145,3 +146,21 @@ def _full_pn(row) -> str:
     pn = str(row.get("Part Number") or "").strip()
     rev = row.get("Revision")
     return f"{pn} Rev.{rev}" if rev else pn
+
+
+def old_rev_summary(bom_rows, assembly_rows) -> dict:
+    """Active assemblies that point at an older revision of a part (see app/old_rev.py)."""
+    from app.old_rev import old_rev_by_id
+    bom_map = {r["id"]: r for r in bom_rows}
+    entries = [
+        {
+            "id": rid,
+            "full_pn": _full_pn(bom_map[rid]),
+            "description": bom_map[rid].get("Item description") or bom_map[rid].get("Description") or "",
+            "detail": "; ".join(refs),
+        }
+        for rid, refs in old_rev_by_id(bom_rows, assembly_rows).items()
+        if rid in bom_map
+    ]
+    entries.sort(key=lambda e: e["full_pn"].lower())
+    return {"old_rev_count": len(entries), "old_rev": entries}

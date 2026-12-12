@@ -3775,3 +3775,14 @@ body.ui-busy .toast-container {
   color: var(--text-secondary);
   font-size: 0.85rem;
 }
+
+.prob-badge.old-rev {
+  background: rgba(234, 88, 12, 0.08);
+  color: var(--color-danger);
+  border: 1px solid rgba(234, 88, 12, 0.25);
+  margin-left: 0.35rem;
+}
+
+.title-tbd .prob-badge.old-rev {
+  margin-left: 0;
+}

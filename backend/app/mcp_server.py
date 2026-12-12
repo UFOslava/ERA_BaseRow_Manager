@@ -34,7 +34,6 @@ from app.baserow_client import (
     edge_quantity,
     link_id,
     link_ids,
-    evaluate_condition,
     parse_toll_map,
     serialize_toll_map,
     _extract_lifecycle_state,
@@ -1340,8 +1339,6 @@ def _enrich_and_project_node(
         return proj
     else:
         proj = dict(node)
-        if "problems_count" in proj:
-            proj["problems_count"] = None
         proj["blackbox"] = is_bb
         proj["purchase_kit"] = is_pk
         proj["has_children"] = has_children
@@ -3836,74 +3833,40 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
             return json.dumps({"error": f"Failed to list PN categories: {str(e)}"})
 
     # =========================================================================
-    # TOOLS - BOM PROBLEMS FINDER
+    # TOOLS - ITEM MARKERS (TBD price / manufacturer, Old rev)
     # =========================================================================
 
-    # Results older than this are re-scanned: web UI writes go through another client
-    # instance, so this server's cache is not reset by them.
-    problem_results_max_age = 60.0
-
     @tool()
-    def list_problem_definitions() -> str:
+    def find_flagged_items(kind: str = "", category: str = "", limit: int = 200) -> str:
         """
-        List the BOM problems finder rules (the same ones as Settings > Problems in the web UI).
-        Each definition has an id, a name, an optional description, and a rule: nested AND/OR
-        conditions on item columns (e.g. 'State', 'Part Number') and on computed facts:
-        is_in_assembly, has_children, bom_equilibrium, has_all_images, has_stale_revision,
-        has_manufacturer (a real one, not the TBD placeholder), has_placeholder_manufacturer,
-        has_sourcing_info (MPN or source link), pn_prefix (e.g. '40') and is_retired (EOL or Do Not Use).
-        Use find_bom_problems to list the items each rule flags.
-        """
-        try:
-            return json.dumps({"definitions": raw_client.scanner.load_definitions()}, indent=2)
-        except Exception as e:
-            return json.dumps({"error": f"Failed to list problem definitions: {str(e)}"})
-
-    @tool()
-    def find_bom_problems(
-        definition_id: str = "",
-        part_number_or_id: str = "",
-        category: str = "",
-        refresh: bool = False,
-        limit: int = 200,
-    ) -> str:
-        """
-        Run the BOM problems finder and list the flagged items, grouped by problem definition.
-        Each hit gives the item id, Full PN, description, state and, where the rule has one, a
-        detail (e.g. 'placeholder manufacturer (TBD)' or the outdated revision it points to).
+        List items that carry a marker, grouped by kind (the same markers as the web UI badges):
+        - price_tbd: the item needs a price of its own and has none or 0 (0 means TBD, never free).
+          Built assemblies, purchase-kit and blackbox contents and EOL / Obsolete items are skipped.
+        - manufacturer_tbd: only a TBD placeholder manufacturer, or a 20-/40- COTS part with an MPN
+          or source link but no manufacturer. EOL / Obsolete items are skipped.
+        - old_rev: an active (not Superseded / EOL / Obsolete) assembly whose BOM points at an older
+          revision of a part while a more current revision exists; 'detail' names them.
 
         Args:
-            definition_id: Only this definition (see list_problem_definitions), e.g. 'missing_manufacturer'. Empty for all.
-            part_number_or_id: Only this item (Part Number, Full PN or row ID).
-            category: Only items whose Part Number starts with this prefix (e.g. '40') or whose category name contains this text (e.g. 'Electrical COTS').
-            refresh: Re-scan even when results from the last minute exist.
-            limit: Maximum items listed per definition (default 200); counts are always complete.
+            kind: Only this kind ('price_tbd', 'manufacturer_tbd' or 'old_rev'). Empty for all.
+            category: Only items whose Part Number starts with this prefix (e.g. '40') or whose category name contains this text.
+            limit: Maximum items listed per kind (default 200); counts are always complete.
         """
         try:
+            from app.tbd import tbd_summary, old_rev_summary
             try:
                 limit = max(0, int(limit))
             except (ValueError, TypeError):
                 limit = 200
-            scanner = raw_client.scanner
-            definitions = scanner.load_definitions()
-            if definition_id:
-                definitions = [d for d in definitions if d.get("id") == definition_id]
-                if not definitions:
-                    return json.dumps({"error": f"Problem definition '{definition_id}' not found. Use list_problem_definitions."})
+            kinds = {"price_tbd": "price", "manufacturer_tbd": "manufacturer", "old_rev": "old_rev"}
+            if kind and kind not in kinds:
+                return json.dumps({"error": f"Unknown kind '{kind}'. Use one of: {', '.join(kinds)}."})
 
-            stale = scanner.last_scan_at is None or (time.time() - scanner.last_scan_at) > problem_results_max_age
-            status = scanner.ensure_results(raw_client, refresh=bool(refresh) or stale)
-            if status != "completed":
-                return json.dumps({"error": f"Problem scan did not complete (status: {status}).", "detail": scanner.last_error})
-
-            only_id = None
-            if part_number_or_id:
-                target = _find_item_by_pn_or_id(client, part_number_or_id)
-                if not target:
-                    return json.dumps({"error": f"Item '{part_number_or_id}' not found."})
-                only_id = target["id"]
-
-            bom_map = {r["id"]: r for r in raw_client._get_all_rows(raw_client.table_bom)}
+            bom_rows = raw_client._get_all_rows(raw_client.table_bom)
+            assembly_rows = raw_client._get_all_rows(raw_client.table_assembly)
+            summary = tbd_summary(bom_rows, assembly_rows)
+            summary.update(old_rev_summary(bom_rows, assembly_rows))
+            bom_map = {r["id"]: r for r in bom_rows}
             cat = str(category or "").strip().lower()
 
             def matches_category(row):
@@ -3918,40 +3881,22 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                 return pn.startswith(cat) or cat in str(raw_cat or "").lower()
 
             groups = []
-            for d in definitions:
+            for k, key in kinds.items():
+                if kind and k != kind:
+                    continue
                 hits = []
-                for item_id, details in scanner.details.items():
-                    if only_id is not None and item_id != only_id:
-                        continue
-                    hit = next((x for x in details if x.get("id") == d.get("id")), None)
-                    if not hit:
-                        continue
-                    row = bom_map.get(item_id, {})
+                for e in summary[key]:
+                    row = bom_map.get(e["id"], {})
                     if not matches_category(row):
                         continue
-                    hits.append({
-                        "id": item_id,
-                        "full_pn": row.get("Full PN") or row.get("Part Number"),
-                        "description": str(row.get("Item description") or "").strip(),
-                        "state": canonical_state_name(_extract_lifecycle_state(row)),
-                        "detail": hit.get("detail", ""),
-                    })
-                hits.sort(key=lambda h: str(h["full_pn"] or ""))
-                groups.append({
-                    "id": d.get("id"),
-                    "name": d.get("name"),
-                    "description": d.get("description", ""),
-                    "count": len(hits),
-                    "items": hits[:limit],
-                    "truncated": len(hits) > limit,
-                })
-            return json.dumps({
-                "scanned_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(scanner.last_scan_at)),
-                "total": sum(g["count"] for g in groups),
-                "definitions": groups,
-            }, indent=2)
+                    hit = dict(e)
+                    hit["state"] = canonical_state_name(_extract_lifecycle_state(row))
+                    hits.append(hit)
+                groups.append({"kind": k, "count": len(hits), "items": hits[:limit], "truncated": len(hits) > limit})
+            return json.dumps({"total": sum(g["count"] for g in groups), "groups": groups}, indent=2)
         except Exception as e:
-            return json.dumps({"error": f"Failed to find BOM problems: {str(e)}"})
+            logger.exception("MCP tool 'find_flagged_items' failed")
+            return json.dumps({"error": f"Failed to find flagged items: {str(e)}"})
 
     @tool()
     def list_item_lifecycle_states() -> str:

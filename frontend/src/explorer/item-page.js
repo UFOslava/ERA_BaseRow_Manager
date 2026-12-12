@@ -10,8 +10,8 @@ import {
   inputDescription, inputExternalPn, inputLotSize, inputManufacturer, inputNotes, inputPrice,
   inputPurchaseKit, inputPurchaseUoM, inputSource, inputSourcedBy, inputState, inputUnitPrice,
   itemCategory, itemDetailsView, itemNotes, itemPartNumber, itemPnTag, itemRevision,
-  itemSourcedBy, itemState, lastPriceEdited, lotSizeError, priceUomLabel, problemsAlertBox,
-  problemsList, revisionTagsContainer, setLastPriceEdited, titleDesc, titlePn
+  itemSourcedBy, itemState, lastPriceEdited, lotSizeError, priceUomLabel,
+  revisionTagsContainer, setLastPriceEdited, titleDesc, titlePn
 } from './dom.js';
 import { loadProductionRequirements } from './production-requirements.js';
 import { navigateToItem } from './router.js';
@@ -195,7 +195,6 @@ export async function showItemPage(itemId) {
   if (inputDescription) inputDescription.value = '';
   if (inputSource) inputSource.value = '';
   if (galleryContainer) galleryContainer.innerHTML = '<div class="gallery-placeholder">Loading item details...</div>';
-  if (problemsAlertBox) problemsAlertBox.style.display = 'none';
   renderItemTbdBadges(null);
   if (btnSave) btnSave.disabled = true;
   if (btnRevert) btnRevert.disabled = true;
@@ -359,24 +358,7 @@ export async function showItemPage(itemId) {
     
     renderRevisionTags(item);
     
-    if (problemsAlertBox && problemsList) {
-      problemsList.innerHTML = '';
-      const problems = item["problems"] || [];
-      const details = item["problem_details"] || [];
-      if (problems.length > 0) {
-        problems.forEach((prob, i) => {
-          const li = document.createElement('li');
-          const d = details.find(x => x && x.name === prob) || details[i];
-          li.textContent = d && d.detail ? `${prob}: ${d.detail}` : prob;
-          problemsList.appendChild(li);
-        });
-        problemsAlertBox.style.display = 'flex';
-      } else {
-        problemsAlertBox.style.display = 'none';
-      }
-    }
-    
-    renderItemTbdBadges(item.tbd);
+    renderItemTbdBadges(item.tbd, undefined, item.old_rev);
     renderItemRelations(item);
     loadProductionRequirements(itemId); // not awaited: the card fills in on its own
     if (inputBlackbox) inputBlackbox.checked = !!item.Blackbox;

@@ -6,7 +6,6 @@ from unittest.mock import MagicMock, patch
 
 import openpyxl
 
-from app.baserow_client import ProblemScanner
 from app.inventory_report import generate_inventory_report, item_unit_price
 from app.tbd import item_tbd, price_is_known, tbd_by_id, tbd_summary
 
@@ -110,6 +109,7 @@ def test_tbd_endpoint():
     assert resp.status_code == 200
     data = resp.get_json()
     assert data["price_count"] == 3 and data["manufacturer_count"] == 1
+    assert data["old_rev_count"] == 0 and data["old_rev"] == []
 
 
 def test_inventory_report_marks_tbd_prices_and_incomplete_totals():
@@ -149,22 +149,6 @@ def test_inventory_report_total_label_unchanged_when_all_priced():
     wb = openpyxl.load_workbook(generate_inventory_report(c, item_id=1))
     labels = [wb["Nested BOM Requirements"].cell(row=r, column=1).value for r in range(5, 8)]
     assert "Total Assembly Cost:" in labels
-
-
-def test_problem_scanner_flags_price_tbd(tmp_path):
-    scanner = ProblemScanner(data_dir=str(tmp_path))
-    defs = [d for d in scanner.load_definitions() if d["id"] == "price_tbd"]
-    assert defs, "price_tbd ships as a default problem definition"
-
-    class _Client:
-        table_bom, table_assembly, table_instructions = "508", "701", "5770"
-
-        def _get_all_rows(self, t):
-            return {"508": BOM_ROWS, "701": ASSEMBLY_ROWS}.get(t, [])
-
-    problems, details = scanner.compute(_Client(), defs)
-    assert sorted(pid for pid, names in problems.items() if names) == [3, 4, 8]
-    assert details[3][0]["detail"] == "price TBD (empty or 0)"
 
 
 def test_export_marks_tbd_lines_and_incomplete_total():
@@ -243,3 +227,66 @@ def test_real_client_tree_item_and_mcp_details_carry_tbd(monkeypatch):
     server = create_mcp_server(client)
     res = asyncio.run(server.call_tool("get_item_details", {"part_number_or_id": "11"}))
     assert json.loads(res.content[0].text)["tbd"] == {"price": True, "manufacturer": False}
+
+
+# ---------------------------------------------------------------- Old rev marker
+STATES = {
+    "Released": [{"id": 1, "value": "Released"}],
+    "Development": [{"id": 2, "value": "Development"}],
+    "Superseded": [{"id": 3, "value": "Superseded"}],
+}
+REV_ROWS = [
+    {"id": 1, "Part Number": "55-00001", "Revision": "A", "State": STATES["Development"]},   # active, points at Rev.A
+    {"id": 2, "Part Number": "55-00002", "Revision": "A", "State": STATES["Superseded"]},    # superseded: skipped
+    {"id": 3, "Part Number": "55-00003", "Revision": "A", "State": STATES["Released"]},      # points at current Rev.B
+    {"id": 10, "Part Number": "50-00007", "Revision": "A", "State": STATES["Superseded"]},
+    {"id": 11, "Part Number": "50-00007", "Revision": "B", "State": STATES["Released"]},
+]
+REV_EDGES = [
+    {"id": 1, "Item": [{"id": 1}], "Contains": [{"id": 10}]},
+    {"id": 2, "Item": [{"id": 2}], "Contains": [{"id": 10}]},
+    {"id": 3, "Item": [{"id": 3}], "Contains": [{"id": 11}]},
+]
+
+
+def test_old_rev_flags_only_active_assemblies_on_an_older_revision():
+    from app.old_rev import old_rev_by_id
+    assert old_rev_by_id(REV_ROWS, REV_EDGES) == {1: ["50-00007 Rev.A -> current 50-00007 Rev.B"]}
+
+
+def test_old_rev_summary_and_mcp_find_flagged_items():
+    from app.tbd import old_rev_summary
+    from app.mcp_server import create_mcp_server
+    s = old_rev_summary(REV_ROWS, REV_EDGES)
+    assert s["old_rev_count"] == 1
+    assert s["old_rev"][0]["detail"] == "50-00007 Rev.A -> current 50-00007 Rev.B"
+
+    c = _mock_client()
+    server = create_mcp_server(c)
+    data = json.loads(asyncio.run(server.call_tool("find_flagged_items", {})).content[0].text)
+    counts = {g["kind"]: g["count"] for g in data["groups"]}
+    assert counts == {"price_tbd": 3, "manufacturer_tbd": 1, "old_rev": 0}
+
+    data = json.loads(asyncio.run(server.call_tool("find_flagged_items", {"kind": "price_tbd", "category": "40"})).content[0].text)
+    assert [i["full_pn"] for i in data["groups"][0]["items"]] == ["40-00004 Rev.A"]
+
+    data = json.loads(asyncio.run(server.call_tool("find_flagged_items", {"kind": "nope"})).content[0].text)
+    assert "error" in data
+
+
+def test_real_client_item_page_shows_old_rev(monkeypatch):
+    from app.baserow_client import BaserowClient
+    from tests.fake_baserow import FakeBaserow, TABLE_ENV, TABLE_BOM, TABLE_ASSEMBLY, STATES as FS
+
+    for k, v in TABLE_ENV.items():
+        monkeypatch.setenv(k, v)
+    fake = FakeBaserow()
+    client = fake.attach(BaserowClient())
+    fake.add_row(TABLE_BOM, {"Part Number": "55-00001", "Revision": "A", "State": [FS["Development"]]}, row_id=1)
+    fake.add_row(TABLE_BOM, {"Part Number": "50-00007", "Revision": "A", "State": [FS["Superseded"]]}, row_id=10)
+    fake.add_row(TABLE_BOM, {"Part Number": "50-00007", "Revision": "B", "State": [FS["Released"]]}, row_id=11)
+    fake.add_row(TABLE_ASSEMBLY, {"Item": [1], "Contains": [10], "Amount of Times": 1}, row_id=101)
+
+    assert client.get_item(1)["old_rev"] == ["50-00007 Rev.A -> current 50-00007 Rev.B"]
+    tree = client.get_bom_tree()
+    assert next(n for n in tree if n["id"] == 1)["old_rev"] == ["50-00007 Rev.A -> current 50-00007 Rev.B"]

@@ -15,7 +15,9 @@ const SUMMARY = {
     { id: 3, full_pn: '20-00003 Rev.A', description: 'Fitting <b>' },
     { id: 4, full_pn: '40-00004 Rev.A', description: 'LED' }
   ],
-  manufacturer: [{ id: 3, full_pn: '20-00003 Rev.A', description: 'Fitting <b>' }]
+  manufacturer: [{ id: 3, full_pn: '20-00003 Rev.A', description: 'Fitting <b>' }],
+  old_rev_count: 1,
+  old_rev: [{ id: 9, full_pn: '55-00009 Rev.A', description: 'Tray', detail: '50-00007 Rev.A -> current 50-00007 Rev.B' }]
 };
 
 describe('TBD badges', () => {
@@ -42,6 +44,28 @@ describe('TBD badges', () => {
   });
 });
 
+describe('Row markers (replace the problems column)', () => {
+  it('shows Ok when an item carries no marker', () => {
+    expect(mod.markerBadgesHtml(null, [])).toContain('✓ Ok');
+    expect(mod.markerBadgesHtml({ price: false, manufacturer: false }, undefined)).toContain('✓ Ok');
+  });
+
+  it('shows TBD and Old rev badges together', () => {
+    const html = mod.markerBadgesHtml({ price: true, manufacturer: false }, ['50-00007 Rev.A -> current 50-00007 Rev.B']);
+    expect(html).toContain('>TBD<');
+    expect(html).toContain('>Old rev<');
+    expect(html).toContain('title="50-00007 Rev.A -&gt; current 50-00007 Rev.B"');
+    expect(html).not.toContain('Ok');
+  });
+
+  it('item page adds an Old rev badge next to the TBD ones', () => {
+    document.body.innerHTML = '<span id="title-tbd"></span>';
+    mod.renderItemTbdBadges({ price: false, manufacturer: true }, undefined, ['x -> current y']);
+    const el = document.getElementById('title-tbd');
+    expect(el.textContent).toBe('Manufacturer TBDOld rev');
+  });
+});
+
 describe('TBD toolbar button and list', () => {
   beforeEach(() => {
     document.body.innerHTML = '<button id="btn-tbd">TBD<span class="tbd-count"></span></button>';
@@ -65,6 +89,8 @@ describe('TBD toolbar button and list', () => {
     expect(modal.textContent).toContain('Price TBD (2)');
     expect(modal.textContent).toContain('Manufacturer TBD (1)');
     expect(modal.innerHTML).toContain('Fitting &lt;b&gt;');
+    expect(modal.textContent).toContain('Old revision in BOM (1)');
+    expect(modal.textContent).toContain('50-00007 Rev.A -> current 50-00007 Rev.B');
     modal.querySelector('.tbd-entry[data-item-id="4"]').click();
     expect(router.navigateToItem).toHaveBeenCalledWith(4);
     expect(document.getElementById('tbd-modal')).toBeNull();

@@ -1,8 +1,7 @@
 import { escapeHtml } from './escape.js';
 import { initProductionTargetsSettings, loadProductionTargetsSettings } from './production-targets-settings.js';
 import {
-  fetchRules, saveRules, fetchProblemDefinitions, saveProblemDefinitions, getHealth,
-  fetchProblemDefinitionCount, triggerRescan, fetchScanStatus, fetchLogsConfig,
+  fetchRules, saveRules, getHealth, fetchLogsConfig,
   saveLogsConfig, fetchActiveLog, fetchQuickActionTemplates, saveQuickActionTemplates,
   fetchWiTemplates, uploadWiTemplate, replaceWiTemplate, deleteWiTemplate,
   fetchWiConfig, saveWiConfig, approveWiTemplate,
@@ -12,27 +11,18 @@ import {
 
 let originalRules = null;
 let currentRules = null;
-let originalDefs = null;
-let currentDefs = null;
 let originalTemplates = null;
 let currentTemplates = null;
 let originalAuthConfig = null;
 let currentAuthConfig = null;
 let activeSettingsTab = 'auth';
-let expandedProblemId = null;
 let activeTestTemplateIndex = 0;
-let problemOccurrences = {};
-let occurrencesPollingInterval = null;
-let isPolling = false;
 
 let btnSettingsBack = null;
 let btnSettingsRevert = null;
 let btnSettingsSave = null;
 let rulesEditorContainer = null;
-let problemsEditorContainer = null;
 let btnAddRule = null;
-let btnAddProblem = null;
-let btnRescanBom = null;
 let statusIndicator = null;
 let statusText = null;
 
@@ -41,10 +31,7 @@ async function init() {
   btnSettingsRevert = document.getElementById('btn-settings-revert');
   btnSettingsSave = document.getElementById('btn-save-settings') || document.getElementById('btn-settings-save');
   rulesEditorContainer = document.getElementById('rules-editor-container');
-  problemsEditorContainer = document.getElementById('problems-editor-container');
   btnAddRule = document.getElementById('btn-add-rule');
-  btnAddProblem = document.getElementById('btn-add-problem');
-  btnRescanBom = document.getElementById('btn-rescan-bom');
   initProductionTargetsSettings(showToast);
   statusIndicator = document.getElementById('status-indicator');
   statusText = document.getElementById('status-text');
@@ -83,7 +70,6 @@ async function init() {
           return;
         }
       }
-      stopOccurrencesPolling();
       window.location.href = '/';
     });
   }
@@ -91,22 +77,6 @@ async function init() {
   if (btnSettingsSave) btnSettingsSave.addEventListener('click', saveSettingsChanges);
   
   if (btnAddRule) btnAddRule.addEventListener('click', addNewRuleRow);
-  if (btnAddProblem) btnAddProblem.addEventListener('click', addNewProblemRow);
-  if (btnRescanBom) {
-    btnRescanBom.addEventListener('click', async () => {
-      try {
-        btnRescanBom.disabled = true;
-        await triggerRescan();
-        showToast('BOM rescan triggered successfully', 'success');
-        startOccurrencesPolling();
-      } catch (err) {
-        showToast(`Failed to trigger rescan: ${err.message}`, 'error');
-      } finally {
-        btnRescanBom.disabled = false;
-      }
-    });
-  }
-  
   // Sidebar tabs switcher
   const tabItems = document.querySelectorAll('.settings-tabs .tab-item');
   tabItems.forEach(tab => {
@@ -122,12 +92,6 @@ async function init() {
       });
       const selectedContent = document.getElementById(`tab-${tabName}`);
       if (selectedContent) selectedContent.style.display = 'block';
-      
-      if (tabName === 'problems') {
-        startOccurrencesPolling();
-      } else {
-        stopOccurrencesPolling();
-      }
       
       if (tabName === 'logs') {
         if (window._loadLogsConfig) window._loadLogsConfig();
@@ -218,26 +182,18 @@ async function checkBackendHealth() {
 
 async function loadSettingsData() {
   if (rulesEditorContainer) rulesEditorContainer.innerHTML = '<div class="loading-spinner">Loading settings...</div>';
-  if (problemsEditorContainer) problemsEditorContainer.innerHTML = '';
-  expandedProblemId = null;
-  stopOccurrencesPolling();
   
   try {
     const rules = await fetchRules();
-    const defs = await fetchProblemDefinitions();
     const templates = await fetchQuickActionTemplates();
     
     originalRules = rules;
     currentRules = Object.keys(rules).map(k => ({ prefix: k, name: rules[k].name, color: rules[k].color }));
     
-    originalDefs = defs;
-    currentDefs = JSON.parse(JSON.stringify(defs));
-
     originalTemplates = templates;
     currentTemplates = JSON.parse(JSON.stringify(templates));
     
     renderRulesEditor();
-    renderProblemsEditor();
     renderTemplatesEditor();
     updateTestPreview();
     checkSettingsChanges();
@@ -245,116 +201,9 @@ async function loadSettingsData() {
     // WI Templates & Config
     await loadWiTemplates();
     await loadWiConfig();
-
-    if (activeSettingsTab === 'problems') {
-      startOccurrencesPolling();
-    }
   } catch (err) {
     showToast(`Error loading settings: ${err.message}`, 'error');
   }
-}
-
-function startOccurrencesPolling() {
-  if (isPolling) return;
-  isPolling = true;
-  pollOccurrences();
-}
-
-function stopOccurrencesPolling() {
-  isPolling = false;
-}
-
-async function pollOccurrences() {
-  if (!isPolling || activeSettingsTab !== 'problems' || !currentDefs) {
-    isPolling = false;
-    return;
-  }
-  
-  let countChanged = false;
-  let allIdle = true;
-  
-  const promises = currentDefs.map(async (def) => {
-    const isUnsaved = !originalDefs || !originalDefs.find(od => od.id === def.id);
-    if (isUnsaved) {
-      problemOccurrences[def.id] = { count: null, status: 'unsaved' };
-      return;
-    }
-    try {
-      const info = await fetchProblemDefinitionCount(def.id);
-      
-      const newCount = info.count;
-      const newStatus = info.status;
-      
-      if (newStatus === 'running' || newStatus === 'pending') {
-        allIdle = false;
-      }
-      
-      const prev = problemOccurrences[def.id];
-      const prevCount = prev ? prev.count : undefined;
-      const prevStatus = prev ? prev.status : undefined;
-      
-      if (newCount !== prevCount || newStatus !== prevStatus) {
-        countChanged = true;
-      }
-      
-      problemOccurrences[def.id] = { count: newCount, status: newStatus };
-    } catch (err) {
-      console.error(`Error polling count for ${def.id}:`, err);
-    }
-  });
-  
-  await Promise.all(promises);
-  
-  currentDefs.forEach(def => {
-    const badgeWrapper = document.querySelector(`.problem-count-badge-wrapper[data-id="${def.id}"]`);
-    if (badgeWrapper) {
-      const info = problemOccurrences[def.id];
-      badgeWrapper.innerHTML = getOccurrenceBadgeHTML(info);
-    }
-  });
-  
-  if (allIdle) {
-    try {
-      const statusRes = await fetchScanStatus();
-      if (statusRes.status === 'completed' || statusRes.status === 'failed') {
-        isPolling = false;
-        return;
-      }
-    } catch (err) {
-      console.error("Error fetching scanner status:", err);
-    }
-  }
-  
-  const delay = countChanged ? 1000 : 5000;
-  setTimeout(pollOccurrences, delay);
-}
-
-function getOccurrenceBadgeHTML(info) {
-  if (!info) {
-    return `<span class="prob-badge unknown"><i class="fa-solid fa-spinner fa-spin"></i> Checking</span>`;
-  }
-  if (info.status === 'unsaved') {
-    return `<span class="prob-badge unknown">Unsaved</span>`;
-  }
-  if (info.status === 'running' || info.status === 'pending') {
-    return `<span class="prob-badge unknown"><i class="fa-solid fa-spinner fa-spin"></i> Scanning</span>`;
-  }
-  if (info.status === 'failed') {
-    return `<span class="prob-badge error">Scan Failed</span>`;
-  }
-  
-  const count = info.count;
-  if (count === 0) {
-    return `<span class="prob-badge ok">✓ 0 occurrences</span>`;
-  }
-  return `<span class="prob-badge error">⚠️ ${count} ${count === 1 ? 'occurrence' : 'occurrences'}</span>`;
-}
-
-function isDefinitionChanged(def) {
-  if (!originalDefs) return true;
-  const original = originalDefs.find(od => od.id === def.id);
-  if (!original) return true;
-  return JSON.stringify(original) !== JSON.stringify(def);
 }
 
 function renderRulesEditor() {
@@ -449,636 +298,6 @@ function renderRulesEditor() {
   });
 }
 
-const PROBLEM_FIELD_CONFIGS = {
-  'Part Number': {
-    type: 'text',
-    label: 'Part Number',
-    placeholder: 'Enter part number...'
-  },
-  'Item description': {
-    type: 'text',
-    label: 'Item description',
-    placeholder: 'Enter item description...'
-  },
-  'External PN': {
-    type: 'text',
-    label: 'External PN',
-    placeholder: 'Enter external PN...'
-  },
-  'State': {
-    type: 'select',
-    label: 'State',
-    options: [
-      { value: 'Development', label: 'Development' },
-      { value: 'Released', label: 'Released' },
-      { value: 'Superseded', label: 'Superseded' },
-      { value: 'EOL', label: 'EOL' },
-      { value: 'Obsolete', label: 'Obsolete' },
-      { value: 'Unknown', label: 'Unknown' },
-      { value: 'Production Use', label: 'Production Use (legacy)' },
-      { value: 'Engineering Use', label: 'Engineering Use (legacy)' },
-      { value: 'Finish Stock (Use Up)', label: 'Finish Stock (Use Up) (legacy)' },
-      { value: 'Do Not Use (Discard)', label: 'Do Not Use (Discard) (legacy)' }
-    ]
-  },
-  'Source URL': {
-    type: 'text',
-    label: 'Source Link',
-    placeholder: 'https://octopart.com/...'
-  },
-  'Sourced By': {
-    type: 'select',
-    label: 'Sourced By',
-    options: [
-      { value: 'Purchased by Contractor', label: 'Purchased by Contractor' },
-      { value: 'Produced by Contractor', label: 'Produced by Contractor' },
-      { value: 'Purchased by ERA', label: 'Purchased by ERA' },
-      { value: 'Produced by ERA', label: 'Produced by ERA' },
-      { value: 'TBD', label: 'TBD' }
-    ]
-  },
-  'is_in_assembly': {
-    type: 'binary',
-    label: 'Is Contained in Assembly'
-  },
-  'has_children': {
-    type: 'binary',
-    label: 'Has children'
-  },
-  'Blackbox': {
-    type: 'binary',
-    label: 'Blackbox'
-  },
-  'has_photos': {
-    type: 'binary',
-    label: 'Has photos'
-  },
-  'bom_equilibrium': {
-    type: 'binary',
-    label: 'BOM equilibrium (balance)'
-  },
-  'has_all_images': {
-    type: 'binary',
-    label: 'Has all images'
-  },
-  'has_stale_revision': {
-    type: 'binary',
-    label: 'Uses an outdated revision'
-  },
-  'Manufacturer': {
-    type: 'text',
-    label: 'Manufacturer',
-    placeholder: 'Manufacturer name...'
-  },
-  'has_manufacturer': {
-    type: 'binary',
-    label: 'Has a real manufacturer (not TBD)'
-  },
-  'has_placeholder_manufacturer': {
-    type: 'binary',
-    label: 'Has the TBD placeholder manufacturer'
-  },
-  'price_tbd': {
-    type: 'binary',
-    label: 'Price TBD (needs a price, has none or 0)'
-  },
-  'has_sourcing_info': {
-    type: 'binary',
-    label: 'Has MPN or source link'
-  },
-  'pn_prefix': {
-    type: 'text',
-    label: 'PN prefix',
-    placeholder: 'e.g. 40'
-  },
-  'is_retired': {
-    type: 'binary',
-    label: 'Is EOL or Do Not Use'
-  },
-  'Price per unit': {
-    type: 'numeric',
-    label: 'Price per unit',
-    placeholder: '0.00'
-  }
-};
-
-function getFieldConfig(field) {
-  if (field === 'External Part Number') return PROBLEM_FIELD_CONFIGS['External PN'];
-  if (field === 'Source Link') return PROBLEM_FIELD_CONFIGS['Source URL'];
-  if (field === 'Has photos' || field === 'Has Photos') return PROBLEM_FIELD_CONFIGS['has_photos'];
-  if (field === 'blackbox') return PROBLEM_FIELD_CONFIGS['Blackbox'];
-  if (field === 'bom_equilibrium' || field === 'bom_balance' || field === 'BOM equilibrium (balance)' || field === 'BOM Equilibrium (Balance)') return PROBLEM_FIELD_CONFIGS['bom_equilibrium'];
-  if (field === 'has_all_images' || field === 'Has all images' || field === 'has_all_photos' || field === 'Has all photos') return PROBLEM_FIELD_CONFIGS['has_all_images'];
-  if (field === 'Has Stale Revision' || field === 'has_stale_revision_refs' || field === 'stale_revision') return PROBLEM_FIELD_CONFIGS['has_stale_revision'];
-  if (field === 'Price' || field === 'price' || field === 'Price per unit' || field === 'price_per_unit') return PROBLEM_FIELD_CONFIGS['Price per unit'];
-  return PROBLEM_FIELD_CONFIGS[field] || { type: 'text', label: field || 'Part Number', placeholder: 'Value...' };
-}
-
-let activeDraggedProblemItem = null;
-
-function buildRuleUI(node, parentGroup = null, onUpdate, definitionId = null) {
-  if (node.type && (node.type.toUpperCase() === 'AND' || node.type.toUpperCase() === 'OR')) {
-    const groupEl = document.createElement('div');
-    groupEl.className = 'rule-group';
-    
-    // Setup group drop zone for dragging conditions
-    groupEl.addEventListener('dragover', (e) => {
-      if (activeDraggedProblemItem && activeDraggedProblemItem.definitionId === definitionId) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (e.dataTransfer) {
-          e.dataTransfer.dropEffect = 'move';
-        }
-        groupEl.classList.add('drag-target-hover');
-      }
-    });
-    
-    groupEl.addEventListener('dragleave', (e) => {
-      if (!groupEl.contains(e.relatedTarget)) {
-        groupEl.classList.remove('drag-target-hover');
-      }
-    });
-    
-    groupEl.addEventListener('drop', (e) => {
-      if (activeDraggedProblemItem && activeDraggedProblemItem.definitionId === definitionId) {
-        e.preventDefault();
-        e.stopPropagation();
-        groupEl.classList.remove('drag-target-hover');
-        
-        const srcGroup = activeDraggedProblemItem.parentGroup;
-        const draggedNode = activeDraggedProblemItem.node;
-        
-        if (srcGroup && srcGroup.conditions) {
-          const idx = srcGroup.conditions.indexOf(draggedNode);
-          if (idx !== -1) {
-            srcGroup.conditions.splice(idx, 1);
-          }
-        }
-        
-        if (!node.conditions) node.conditions = [];
-        node.conditions.push(draggedNode);
-        
-        activeDraggedProblemItem = null;
-        onUpdate();
-      }
-    });
-    
-    const headerEl = document.createElement('div');
-    headerEl.className = 'rule-group-header';
-    
-    const selectType = document.createElement('select');
-    selectType.className = 'form-input rule-group-select';
-    selectType.innerHTML = `
-      <option value="AND">Match ALL (AND)</option>
-      <option value="OR">Match ANY (OR)</option>
-    `;
-    selectType.value = node.type.toUpperCase();
-    selectType.addEventListener('change', (e) => {
-      node.type = e.target.value;
-      onUpdate();
-    });
-    
-    const actionsEl = document.createElement('div');
-    actionsEl.className = 'rule-group-actions';
-    
-    const addCondBtn = document.createElement('button');
-    addCondBtn.className = 'btn btn-secondary';
-    addCondBtn.textContent = '+ Condition';
-    addCondBtn.addEventListener('click', (e) => {
-      e.preventDefault();
-      if (!node.conditions) node.conditions = [];
-      node.conditions.push({ field: 'Part Number', operator: 'equals', value: '' });
-      onUpdate();
-    });
-    
-    const addGroupBtn = document.createElement('button');
-    addGroupBtn.className = 'btn btn-secondary';
-    addGroupBtn.textContent = '+ Group';
-    addGroupBtn.addEventListener('click', (e) => {
-      e.preventDefault();
-      if (!node.conditions) node.conditions = [];
-      node.conditions.push({ type: 'AND', conditions: [] });
-      onUpdate();
-    });
-    
-    actionsEl.appendChild(addCondBtn);
-    actionsEl.appendChild(addGroupBtn);
-    
-    if (parentGroup) {
-      const delGroupBtn = document.createElement('button');
-      delGroupBtn.className = 'btn btn-secondary btn-delete-group-btn';
-      delGroupBtn.innerHTML = '<i class="fa-solid fa-trash"></i>';
-      delGroupBtn.addEventListener('click', (e) => {
-        e.preventDefault();
-        const idx = parentGroup.conditions.indexOf(node);
-        if (idx !== -1) {
-          parentGroup.conditions.splice(idx, 1);
-          onUpdate();
-        }
-      });
-      actionsEl.appendChild(delGroupBtn);
-    }
-    
-    headerEl.appendChild(selectType);
-    headerEl.appendChild(actionsEl);
-    groupEl.appendChild(headerEl);
-    
-    const conditionsContainer = document.createElement('div');
-    conditionsContainer.className = 'rule-group-conditions';
-    
-    if (node.conditions && node.conditions.length > 0) {
-      node.conditions.forEach(subNode => {
-        conditionsContainer.appendChild(buildRuleUI(subNode, node, onUpdate, definitionId));
-      });
-    } else {
-      const emptyMsg = document.createElement('div');
-      emptyMsg.className = 'tab-description';
-      emptyMsg.style.margin = '0';
-      emptyMsg.style.fontStyle = 'italic';
-      emptyMsg.textContent = 'Empty group. Add conditions...';
-      conditionsContainer.appendChild(emptyMsg);
-    }
-    
-    groupEl.appendChild(conditionsContainer);
-    return groupEl;
-  } else {
-    const condEl = document.createElement('div');
-    condEl.className = 'rule-condition';
-    
-    const dragHandle = document.createElement('div');
-    dragHandle.className = 'cond-drag-handle';
-    dragHandle.title = 'Drag condition into another group';
-    dragHandle.innerHTML = '<i class="fa-solid fa-grip-vertical"></i>';
-    
-    condEl.setAttribute('draggable', 'true');
-    condEl.addEventListener('dragstart', (e) => {
-      activeDraggedProblemItem = {
-        definitionId,
-        node,
-        parentGroup
-      };
-      if (e.dataTransfer) {
-        e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/plain', JSON.stringify({ field: node.field }));
-      }
-      condEl.classList.add('dragging');
-    });
-    
-    condEl.addEventListener('dragend', () => {
-      condEl.classList.remove('dragging');
-      activeDraggedProblemItem = null;
-      document.querySelectorAll('.drag-target-hover').forEach(el => el.classList.remove('drag-target-hover'));
-    });
-    
-    let currentField = node.field || 'Part Number';
-    if (currentField === 'External Part Number') currentField = 'External PN';
-    if (currentField === 'Source Link') currentField = 'Source URL';
-    if (currentField === 'Has photos' || currentField === 'Has Photos') currentField = 'has_photos';
-    if (currentField === 'blackbox') currentField = 'Blackbox';
-    if (currentField === 'BOM equilibrium (balance)' || currentField === 'bom_balance') currentField = 'bom_equilibrium';
-    if (currentField === 'Has all images' || currentField === 'has_all_photos') currentField = 'has_all_images';
-    if (currentField === 'Has Stale Revision' || currentField === 'has_stale_revision_refs' || currentField === 'stale_revision') currentField = 'has_stale_revision';
-    if (currentField === 'Price' || currentField === 'price' || currentField === 'price_per_unit') currentField = 'Price per unit';
-    
-    const currentConfig = getFieldConfig(currentField);
-    
-    const fieldSelect = document.createElement('select');
-    fieldSelect.className = 'form-input cond-field-select';
-    fieldSelect.innerHTML = `
-      <option value="Part Number">Part Number</option>
-      <option value="Item description">Item description</option>
-      <option value="External PN">External PN</option>
-      <option value="Price per unit">Price per unit</option>
-      <option value="State">State</option>
-      <option value="Source URL">Source Link</option>
-      <option value="Sourced By">Sourced By</option>
-      <option value="is_in_assembly">Is Contained in Assembly</option>
-      <option value="has_children">Has children</option>
-      <option value="Blackbox">Blackbox</option>
-      <option value="has_photos">Has photos</option>
-      <option value="bom_equilibrium">BOM equilibrium (balance)</option>
-      <option value="has_all_images">Has all images</option>
-      <option value="has_stale_revision">Uses an outdated revision</option>
-      <option value="Manufacturer">Manufacturer</option>
-      <option value="has_manufacturer">Has a real manufacturer (not TBD)</option>
-      <option value="has_placeholder_manufacturer">Has the TBD placeholder manufacturer</option>
-      <option value="has_sourcing_info">Has MPN or source link</option>
-      <option value="price_tbd">Price TBD (needs a price, has none or 0)</option>
-      <option value="pn_prefix">PN prefix</option>
-      <option value="is_retired">Is EOL or Do Not Use</option>
-    `;
-    fieldSelect.value = currentField;
-    fieldSelect.addEventListener('change', (e) => {
-      const newField = e.target.value;
-      const newConfig = getFieldConfig(newField);
-      const oldConfig = getFieldConfig(node.field);
-      node.field = newField;
-      
-      if (newConfig.type === 'binary') {
-        node.value = 'true';
-        if (node.operator === 'contains' || node.operator === 'not_contains' || node.operator === 'is_empty' || node.operator === 'is_not_empty' || node.operator === 'greater_than' || node.operator === 'less_than' || node.operator === 'greater_than_or_equal' || node.operator === 'less_than_or_equal') {
-          node.operator = 'equals';
-        }
-      } else if (newConfig.type === 'select') {
-        if (node.operator === 'contains' || node.operator === 'not_contains' || node.operator === 'greater_than' || node.operator === 'less_than' || node.operator === 'greater_than_or_equal' || node.operator === 'less_than_or_equal') {
-          node.operator = 'equals';
-        }
-        if (!newConfig.options.some(o => o.value === node.value)) {
-          node.value = newConfig.options[0].value;
-        }
-      } else if (newConfig.type === 'numeric') {
-        if (node.operator === 'contains' || node.operator === 'not_contains') {
-          node.operator = 'equals';
-        }
-        if (oldConfig.type === 'binary') {
-          node.value = '';
-        }
-      } else {
-        if (node.operator === 'greater_than' || node.operator === 'less_than' || node.operator === 'greater_than_or_equal' || node.operator === 'less_than_or_equal') {
-          node.operator = 'equals';
-        }
-        if (oldConfig.type === 'binary') {
-          node.value = '';
-        }
-      }
-      onUpdate();
-    });
-    
-    const opSelect = document.createElement('select');
-    opSelect.className = 'form-input cond-operator-select';
-    if (currentConfig.type === 'numeric') {
-      opSelect.innerHTML = `
-        <option value="equals">Equals (=)</option>
-        <option value="not_equals">Does Not Equal (&ne;)</option>
-        <option value="greater_than">Greater Than (&gt;)</option>
-        <option value="less_than">Less Than (&lt;)</option>
-        <option value="greater_than_or_equal">Greater Than or Equal (&ge;)</option>
-        <option value="less_than_or_equal">Less Than or Equal (&le;)</option>
-        <option value="is_empty">Is Empty</option>
-        <option value="is_not_empty">Is Not Empty</option>
-      `;
-    } else if (currentConfig.type === 'binary') {
-      opSelect.innerHTML = `
-        <option value="equals">Equals</option>
-        <option value="not_equals">Does Not Equal</option>
-      `;
-    } else if (currentConfig.type === 'select') {
-      opSelect.innerHTML = `
-        <option value="equals">Equals</option>
-        <option value="not_equals">Does Not Equal</option>
-        <option value="is_empty">Is Empty</option>
-        <option value="is_not_empty">Is Not Empty</option>
-      `;
-    } else {
-      opSelect.innerHTML = `
-        <option value="equals">Equals</option>
-        <option value="not_equals">Does Not Equal</option>
-        <option value="contains">Contains</option>
-        <option value="not_contains">Does Not Contain</option>
-        <option value="is_empty">Is Empty</option>
-        <option value="is_not_empty">Is Not Empty</option>
-      `;
-    }
-    opSelect.value = node.operator || 'equals';
-    opSelect.addEventListener('change', (e) => {
-      node.operator = e.target.value;
-      onUpdate();
-    });
-    
-    const isOperatorEmpty = (node.operator === 'is_empty' || node.operator === 'is_not_empty');
-    let valEl;
-    
-    if (currentConfig.type === 'select') {
-      const valSelect = document.createElement('select');
-      valSelect.className = 'form-input cond-value-select';
-      
-      currentConfig.options.forEach(opt => {
-        const optEl = document.createElement('option');
-        optEl.value = opt.value;
-        optEl.textContent = opt.label;
-        valSelect.appendChild(optEl);
-      });
-      
-      if (node.value !== undefined && node.value !== null && node.value !== '') {
-        if (currentConfig.options.some(o => o.value === node.value)) {
-          valSelect.value = node.value;
-        } else if (node.value === 'Engineerig Use' && currentConfig.options.some(o => o.value === 'Engineering Use')) {
-          // Rules saved before the spelling fix still carry the old value.
-          valSelect.value = 'Engineering Use';
-        } else {
-          const customOpt = document.createElement('option');
-          customOpt.value = node.value;
-          customOpt.textContent = node.value;
-          valSelect.appendChild(customOpt);
-          valSelect.value = node.value;
-        }
-      } else {
-        if (currentConfig.options.length > 0) {
-          node.value = currentConfig.options[0].value;
-          valSelect.value = node.value;
-        }
-      }
-      
-      if (isOperatorEmpty) {
-        valSelect.disabled = true;
-      }
-      
-      valSelect.addEventListener('change', (e) => {
-        node.value = e.target.value;
-        checkSettingsChanges();
-      });
-      valEl = valSelect;
-    } else if (currentConfig.type === 'binary') {
-      const isTrue = (node.value === true || String(node.value).toLowerCase() === 'true');
-      node.value = isTrue ? 'true' : 'false';
-      
-      const toggleWrapper = document.createElement('div');
-      toggleWrapper.className = 'cond-toggle-wrapper';
-      
-      const toggleLabel = document.createElement('label');
-      toggleLabel.className = 'theme-toggle-switch';
-      
-      const toggleInput = document.createElement('input');
-      toggleInput.type = 'checkbox';
-      toggleInput.className = 'cond-toggle-input';
-      toggleInput.checked = isTrue;
-      if (isOperatorEmpty) {
-        toggleInput.disabled = true;
-      }
-      
-      const toggleSlider = document.createElement('span');
-      toggleSlider.className = 'theme-toggle-slider';
-      
-      const toggleText = document.createElement('span');
-      toggleText.className = 'theme-toggle-text';
-      toggleText.textContent = isTrue ? 'TRUE' : 'FALSE';
-      
-      toggleInput.addEventListener('change', (e) => {
-        const checked = e.target.checked;
-        node.value = checked ? 'true' : 'false';
-        toggleText.textContent = checked ? 'TRUE' : 'FALSE';
-        checkSettingsChanges();
-      });
-      
-      toggleLabel.appendChild(toggleInput);
-      toggleLabel.appendChild(toggleSlider);
-      toggleWrapper.appendChild(toggleLabel);
-      toggleWrapper.appendChild(toggleText);
-      valEl = toggleWrapper;
-    } else if (currentConfig.type === 'numeric') {
-      const valInput = document.createElement('input');
-      valInput.type = 'number';
-      valInput.step = 'any';
-      valInput.className = 'form-input cond-value-input';
-      valInput.value = (node.value !== undefined && node.value !== null) ? node.value : '';
-      valInput.placeholder = currentConfig.placeholder || '0.00';
-      
-      if (isOperatorEmpty) {
-        valInput.disabled = true;
-        valInput.value = '';
-      }
-      
-      valInput.addEventListener('input', (e) => {
-        node.value = e.target.value;
-        checkSettingsChanges();
-      });
-      valEl = valInput;
-    } else {
-      const valInput = document.createElement('input');
-      valInput.type = 'text';
-      valInput.className = 'form-input cond-value-input';
-      valInput.value = node.value || '';
-      valInput.placeholder = currentConfig.placeholder || 'Value...';
-      
-      if (isOperatorEmpty) {
-        valInput.disabled = true;
-        valInput.value = '';
-      }
-      
-      valInput.addEventListener('input', (e) => {
-        node.value = e.target.value;
-        checkSettingsChanges();
-      });
-      valEl = valInput;
-    }
-    
-    const delCondBtn = document.createElement('button');
-    delCondBtn.className = 'btn btn-secondary btn-delete-cond-btn';
-    delCondBtn.innerHTML = '<i class="fa-solid fa-xmark"></i>';
-    delCondBtn.addEventListener('click', (e) => {
-      e.preventDefault();
-      if (parentGroup) {
-        const idx = parentGroup.conditions.indexOf(node);
-        if (idx !== -1) {
-          parentGroup.conditions.splice(idx, 1);
-          onUpdate();
-        }
-      }
-    });
-    
-    condEl.appendChild(dragHandle);
-    condEl.appendChild(fieldSelect);
-    condEl.appendChild(opSelect);
-    condEl.appendChild(valEl);
-    condEl.appendChild(delCondBtn);
-    
-    return condEl;
-  }
-}
-
-function renderProblemsEditor() {
-  if (!problemsEditorContainer) problemsEditorContainer = document.getElementById('problems-editor-container');
-  if (!problemsEditorContainer || !currentDefs) return;
-  problemsEditorContainer.innerHTML = '';
-  
-  currentDefs.forEach((definition, idx) => {
-    const isExpanded = (definition.id === expandedProblemId);
-    const hasChanges = isDefinitionChanged(definition);
-    
-    const card = document.createElement('div');
-    card.className = `problem-def-card ${isExpanded ? 'expanded' : 'collapsed'}`;
-    
-    const header = document.createElement('div');
-    header.className = 'problem-def-header';
-    
-    const toggleTrigger = document.createElement('div');
-    toggleTrigger.className = 'problem-def-toggle-trigger';
-    
-    const caret = document.createElement('i');
-    caret.className = `fa-solid ${isExpanded ? 'fa-chevron-down' : 'fa-chevron-right'} caret-icon`;
-    toggleTrigger.appendChild(caret);
-    
-    if (isExpanded) {
-      const nameInput = document.createElement('input');
-      nameInput.type = 'text';
-      nameInput.className = 'form-input problem-name-input';
-      nameInput.value = definition.name;
-      nameInput.placeholder = 'Define problem error message...';
-      nameInput.addEventListener('input', (e) => {
-        definition.name = e.target.value;
-        checkSettingsChanges();
-      });
-      nameInput.addEventListener('click', (e) => e.stopPropagation());
-      toggleTrigger.appendChild(nameInput);
-    } else {
-      const titleSpan = document.createElement('span');
-      titleSpan.className = 'problem-title-text';
-      titleSpan.textContent = (hasChanges ? '* ' : '') + (definition.name || 'New Problem Definition');
-      toggleTrigger.appendChild(titleSpan);
-    }
-    
-    header.appendChild(toggleTrigger);
-    
-    if (isExpanded) {
-      const delBtn = document.createElement('button');
-      delBtn.className = 'btn btn-secondary btn-delete-problem';
-      delBtn.innerHTML = '<i class="fa-solid fa-trash"></i> Delete';
-      delBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        currentDefs.splice(idx, 1);
-        if (expandedProblemId === definition.id) {
-          expandedProblemId = null;
-        }
-        renderProblemsEditor();
-        checkSettingsChanges();
-      });
-      header.appendChild(delBtn);
-    } else {
-      const badgeWrapper = document.createElement('div');
-      badgeWrapper.className = 'problem-count-badge-wrapper';
-      badgeWrapper.setAttribute('data-id', definition.id);
-      
-      const cachedInfo = problemOccurrences[definition.id];
-      badgeWrapper.innerHTML = getOccurrenceBadgeHTML(cachedInfo);
-      header.appendChild(badgeWrapper);
-    }
-    
-    header.addEventListener('click', () => {
-      expandedProblemId = isExpanded ? null : definition.id;
-      renderProblemsEditor();
-    });
-    
-    card.appendChild(header);
-    
-    if (isExpanded && definition.description) {
-      const desc = document.createElement('p');
-      desc.className = 'tab-description problem-def-description';
-      desc.textContent = definition.description;
-      card.appendChild(desc);
-    }
-
-    if (isExpanded) {
-      const ruleUI = buildRuleUI(definition.rule, null, () => {
-        renderProblemsEditor();
-        checkSettingsChanges();
-      }, definition.id);
-      card.appendChild(ruleUI);
-    }
-    
-    problemsEditorContainer.appendChild(card);
-  });
-}
-
 function isAuthChanged() {
   if (!originalAuthConfig) return false;
   const hostVal = (document.getElementById('auth-input-host')?.value || '').trim();
@@ -1107,7 +326,6 @@ function isAuthChanged() {
 
 function hasUnsavedSettingsChanges() {
   let rulesChanged = false;
-  let defsChanged = false;
   let templatesChanged = false;
 
   if (currentRules && originalRules) {
@@ -1120,17 +338,13 @@ function hasUnsavedSettingsChanges() {
     rulesChanged = JSON.stringify(originalRules) !== JSON.stringify(dictRules);
   }
 
-  if (currentDefs && originalDefs) {
-    defsChanged = JSON.stringify(originalDefs) !== JSON.stringify(currentDefs);
-  }
-
   if (currentTemplates && originalTemplates) {
     templatesChanged = JSON.stringify(originalTemplates) !== JSON.stringify(currentTemplates);
   }
 
   const authChanged = isAuthChanged();
 
-  return rulesChanged || defsChanged || templatesChanged || authChanged;
+  return rulesChanged || templatesChanged || authChanged;
 }
 
 function checkSettingsChanges() {
@@ -1181,17 +395,12 @@ function revertSettings() {
     currentRules = Object.keys(originalRules).map(k => ({ prefix: k, name: originalRules[k].name, color: originalRules[k].color }));
     renderRulesEditor();
   }
-  if (originalDefs) {
-    currentDefs = JSON.parse(JSON.stringify(originalDefs));
-    renderProblemsEditor();
-  }
   if (originalTemplates) {
     currentTemplates = JSON.parse(JSON.stringify(originalTemplates));
     renderTemplatesEditor();
     updateTestPreview();
   }
 
-  expandedProblemId = null;
   activeTestTemplateIndex = 0;
 
   checkSettingsChanges();
@@ -1206,23 +415,14 @@ async function saveSettingsChanges() {
       return acc;
     }, {})
   ));
-  const defsChanged = currentDefs && originalDefs && (JSON.stringify(originalDefs) !== JSON.stringify(currentDefs));
   const templatesChanged = currentTemplates && originalTemplates && (JSON.stringify(originalTemplates) !== JSON.stringify(currentTemplates));
 
-  if (!authChanged && !rulesChanged && !defsChanged && !templatesChanged && activeSettingsTab !== 'auth') return;
+  if (!authChanged && !rulesChanged && !templatesChanged && activeSettingsTab !== 'auth') return;
 
   if (currentRules && rulesChanged) {
     const invalidRule = currentRules.find(r => !r.prefix.trim() || !r.name.trim());
     if (invalidRule) {
       showToast('Category rules must have a valid prefix and name.', 'error');
-      return;
-    }
-  }
-
-  if (currentDefs && defsChanged) {
-    const invalidDef = currentDefs.find(d => !d.name.trim());
-    if (invalidDef) {
-      showToast('Problem definitions must have a valid name description.', 'error');
       return;
     }
   }
@@ -1251,12 +451,6 @@ async function saveSettingsChanges() {
       originalRules = dictRules;
     }
 
-    if (currentDefs && defsChanged) {
-      await saveProblemDefinitions(currentDefs);
-      originalDefs = JSON.parse(JSON.stringify(currentDefs));
-      startOccurrencesPolling();
-    }
-
     if (currentTemplates && templatesChanged) {
       await saveQuickActionTemplates(currentTemplates);
       originalTemplates = JSON.parse(JSON.stringify(currentTemplates));
@@ -1273,23 +467,6 @@ async function saveSettingsChanges() {
 function addNewRuleRow() {
   currentRules.push({ prefix: '', name: '', color: '#ffffff' });
   renderRulesEditor();
-  checkSettingsChanges();
-}
-
-function addNewProblemRow() {
-  const newId = `rule_${Date.now()}`;
-  currentDefs.push({
-    id: newId,
-    name: 'New Problem Definition',
-    rule: {
-      type: 'AND',
-      conditions: [
-        { field: 'Part Number', operator: 'equals', value: '' }
-      ]
-    }
-  });
-  expandedProblemId = newId;
-  renderProblemsEditor();
   checkSettingsChanges();
 }
 
@@ -2286,17 +1463,11 @@ async function handleDeleteBackup(backupId) {
 export {
   init,
   loadSettingsData,
-  renderProblemsEditor,
-  buildRuleUI,
-  PROBLEM_FIELD_CONFIGS,
-  getFieldConfig,
   renderTemplatesEditor,
   updateTestPreview,
   saveSettingsChanges,
   revertSettings,
   hasUnsavedSettingsChanges,
-  currentDefs,
-  originalDefs,
   currentTemplates,
   originalTemplates,
   initAuthTab,

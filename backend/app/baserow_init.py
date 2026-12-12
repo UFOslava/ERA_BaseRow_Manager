@@ -236,8 +236,6 @@ DEFAULT_QUICK_ACTION_TEMPLATES = [
     {"action": "Inspect", "template": "{action} {a.1} on {a.2}"}
 ]
 
-PROBLEM_DEFINITIONS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "problem_definitions.json")
-
 def format_detailed_error(action_attempted: str, error_detail: str, required_actions: list = None):
     """Formats a detailed, actionable error message for Baserow database administration."""
     lines = [
@@ -974,17 +972,6 @@ def seed_default_data(api_url, token_or_jwt_headers, table_ids):
         except Exception as e:
             logger.warning(f"Failed creating default quick action templates: {e}")
 
-    # 4. Seed problem definitions file if missing
-    if not os.path.exists(PROBLEM_DEFINITIONS_PATH):
-        try:
-            with open(PROBLEM_DEFINITIONS_PATH, "w", encoding="utf-8") as f:
-                json.dump([], f, indent=2)
-            seeded_info.append("Problem Definitions file created (empty)")
-        except Exception as e:
-            logger.warning(f"Failed initializing empty problem definitions: {e}")
-    else:
-        seeded_info.append("Problem Definitions file preserved")
-
     return seeded_info
 
 
@@ -995,7 +982,7 @@ def init_baserow_schema(auto_update_env=True):
     2. Attempts token authentication and schema discovery.
     3. If tables/fields are missing and admin credentials exist, creates/updates them.
     4. If token lacks schema permission, outputs a clear, detailed instruction message.
-    5. Seeds default values (PN categories, States, Quick Actions, empty problem definitions).
+    5. Seeds default values (PN categories, States, Quick Actions).
     6. Updates .env files with discovered/created table IDs.
     """
     load_dotenv()

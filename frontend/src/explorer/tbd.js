@@ -2,9 +2,12 @@ import { fetchTbdItems } from '../api.js';
 import { escapeHtml } from '../escape.js';
 import { navigateToItem } from './router.js';
 
-// TBD prices and manufacturers. A price of 0 (or none) means "not known yet", never "free";
-// the backend (app/tbd.py) decides which items carry the flag: { price: bool, manufacturer: bool }.
-// This module shows the TBD badge on tree rows and the item page, and the "TBD" button in the
+// Item markers, which replaced the retired BOM problems finder (2026-12-12):
+// - TBD price / manufacturer. A price of 0 (or none) means "not known yet", never "free"; the
+//   backend (app/tbd.py) decides which items carry it: tbd = { price: bool, manufacturer: bool }.
+// - Old rev: an active assembly whose BOM points at an older revision of a part (app/old_rev.py);
+//   old_rev = ["<child> -> current <rev>", ...].
+// This module shows the badges on tree rows and the item page, and the "TBD" button in the
 // explorer toolbar with the count and the list of items to work through.
 
 export function tbdLabels(tbd) {
@@ -21,12 +24,23 @@ export function tbdBadgeHtml(tbd) {
   return `<span class="prob-badge tbd" title="${escapeHtml(labels.join(', '))}">TBD</span>`;
 }
 
-// Item page: one badge per TBD field, next to the title.
-export function renderItemTbdBadges(tbd, container = document.getElementById('title-tbd')) {
+export function oldRevBadgeHtml(oldRev) {
+  if (!Array.isArray(oldRev) || oldRev.length === 0) return '';
+  return `<span class="prob-badge old-rev" title="${escapeHtml(oldRev.join('\n'))}">Old rev</span>`;
+}
+
+// Tree / list row: TBD and Old rev badges, or "Ok" when the item carries neither.
+export function markerBadgesHtml(tbd, oldRev) {
+  const html = tbdBadgeHtml(tbd) + oldRevBadgeHtml(oldRev);
+  return html || '<span class="prob-badge ok">✓ Ok</span>';
+}
+
+// Item page: one badge per TBD field and an Old rev badge, next to the title.
+export function renderItemTbdBadges(tbd, container = document.getElementById('title-tbd'), oldRev = []) {
   if (!container) return;
   container.innerHTML = tbdLabels(tbd)
     .map(l => `<span class="prob-badge tbd">${escapeHtml(l)}</span>`)
-    .join('');
+    .join('') + oldRevBadgeHtml(oldRev);
   container.style.display = container.innerHTML ? 'inline-flex' : 'none';
 }
 
@@ -54,21 +68,22 @@ export async function refreshTbdSummary() {
   return lastSummary;
 }
 
-function sectionHtml(title, entries) {
+function sectionHtml(title, entries, withDetail = false) {
   if (!entries || entries.length === 0) {
     return `<h3 class="tbd-section-title">${escapeHtml(title)} (0)</h3><p class="tbd-empty">Nothing left here.</p>`;
   }
   const rows = entries.map(e => `
     <li class="tbd-entry" data-item-id="${Number(e.id)}" tabindex="0">
       <span class="tbd-entry-pn">${escapeHtml(e.full_pn || '')}</span>
-      <span class="tbd-entry-desc">${escapeHtml(e.description || '')}</span>
+      <span class="tbd-entry-desc">${escapeHtml(e.description || '')}${withDetail && e.detail ? `<br><small>${escapeHtml(e.detail)}</small>` : ''}</span>
     </li>`).join('');
   return `<h3 class="tbd-section-title">${escapeHtml(title)} (${entries.length})</h3><ul class="tbd-list">${rows}</ul>`;
 }
 
 export function renderTbdModalBody(summary) {
   if (!summary) return '<p class="tbd-empty">Could not load the TBD list.</p>';
-  return sectionHtml('Price TBD', summary.price) + sectionHtml('Manufacturer TBD', summary.manufacturer);
+  return sectionHtml('Price TBD', summary.price) + sectionHtml('Manufacturer TBD', summary.manufacturer)
+    + sectionHtml('Old revision in BOM', summary.old_rev || [], true);
 }
 
 export function closeTbdModal() {

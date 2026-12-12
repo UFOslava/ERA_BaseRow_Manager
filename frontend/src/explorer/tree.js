@@ -8,12 +8,12 @@ import {
   applyFilterAndRender, compareItemsWithDirectMatchPriority, itemMatchesQuery, renderHiddenMatchesNotice
 } from './filters.js';
 import { navigateToItem } from './router.js';
-import { tbdBadgeHtml } from './tbd.js';
+import { markerBadgesHtml } from './tbd.js';
 import { hasNumericChar, highlightText, isDirectPnOrSearchHelperMatch, matchedFields } from './search.js';
 import {
   allItems, autoExpandedNodes, categoryRules, currentViewMode, disabledCategories, disabledStates,
   expandedNodes, filteredTree, filterHasChildren, filterHasParents, isDefaultMode, isExplicitSearch,
-  itemHasChildrenSet, parentCountsMap, problemsCountMap, rawTree, searchMode, searchQuery, tbdMap,
+  itemHasChildrenSet, markersMap, parentCountsMap, rawTree, searchMode, searchQuery,
   setCurrentViewMode, setIsDefaultMode, STATE_COLORS
 } from './state.js';
 // Explorer tree and flat BOM views: rendering, counts, revisions and sorting.
@@ -329,15 +329,7 @@ export function renderTreeTable() {
     const probCol = document.createElement('div');
     probCol.className = 'col-problems';
     
-    const count = node.problems_count;
-    if (count === null) {
-      probCol.innerHTML = '<span class="prob-badge unknown">? Scanning</span>';
-    } else if (count === 0) {
-      probCol.innerHTML = '<span class="prob-badge ok">✓ Ok</span>';
-    } else {
-      probCol.innerHTML = `<span class="prob-badge error">⚠️ ${count} ${count === 1 ? 'issue' : 'issues'}</span>`;
-    }
-    probCol.insertAdjacentHTML('beforeend', tbdBadgeHtml(node.tbd));
+    probCol.innerHTML = markerBadgesHtml(node.tbd, node.old_rev);
     
     // Wrap columns into content wrapper
     const contentWrapper = document.createElement('div');
@@ -396,13 +388,13 @@ export function updateChildrenSet(nodes) {
   (nodes || []).forEach(traverse);
 }
 
-export function updateProblemsCountMap(nodes) {
+// Markers of every item seen in the tree, for list rows that come without them.
+export function updateMarkersMap(nodes) {
   if (!nodes) return;
   function traverse(node) {
     if (!node) return;
     if (node.id !== undefined && node.id !== null) {
-      problemsCountMap.set(Number(node.id), node.problems_count !== undefined ? node.problems_count : null);
-      if (node.tbd) tbdMap.set(Number(node.id), node.tbd);
+      markersMap.set(Number(node.id), { tbd: node.tbd || null, old_rev: node.old_rev || [] });
     }
     if (node.children && node.children.length > 0) {
       node.children.forEach(traverse);
@@ -471,8 +463,8 @@ export function normalizeItemForTree(item) {
     pn_tag: pnTag,
     has_children: item.has_children,
     has_parents: item.has_parents,
-    problems_count: item.problems_count,
     tbd: item.tbd || null,
+    old_rev: item.old_rev || [],
     children: item.children || []
   };
 }
@@ -694,15 +686,8 @@ export function renderFlatBomRow(item) {
   const probCol = document.createElement('div');
   probCol.className = 'col-problems';
 
-  const count = item.problems_count !== undefined && item.problems_count !== null ? item.problems_count : (problemsCountMap.has(Number(item.id)) ? problemsCountMap.get(Number(item.id)) : null);
-  if (count === null) {
-    probCol.innerHTML = '<span class="prob-badge unknown">? Scanning</span>';
-  } else if (count === 0) {
-    probCol.innerHTML = '<span class="prob-badge ok">✓ Ok</span>';
-  } else {
-    probCol.innerHTML = `<span class="prob-badge error">⚠️ ${count} ${count === 1 ? 'issue' : 'issues'}</span>`;
-  }
-  probCol.insertAdjacentHTML('beforeend', tbdBadgeHtml(item.tbd || tbdMap.get(Number(item.id))));
+  const known = markersMap.get(Number(item.id)) || {};
+  probCol.innerHTML = markerBadgesHtml(item.tbd || known.tbd, item.old_rev || known.old_rev);
 
   const contentWrapper = document.createElement('div');
   contentWrapper.className = 'row-content-wrapper';

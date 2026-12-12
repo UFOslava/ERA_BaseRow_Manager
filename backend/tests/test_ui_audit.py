@@ -112,8 +112,7 @@ def test_writes_inside_a_guarded_method_are_not_logged_twice(isolated_audit_log)
     guarded = mcp_write_guard.GuardedClient(real)
     token = mcp_write_guard.start_ui_scope("PATCH /api/bom/items/<int:item_id>", {"item_id": 5})
     with patch.object(real, "get_row", return_value={"id": 5, "Notes": "a"}), \
-         patch("app.baserow_client.requests.patch", return_value=_ok({"id": 5, "Notes": "b"})), \
-         patch.object(real.scanner, "reset"), patch.object(real.scanner, "start_scan"):
+         patch("app.baserow_client.requests.patch", return_value=_ok({"id": 5, "Notes": "b"})):
         guarded.update_item(5, {"Notes": "b"})
     mcp_write_guard.finish_ui_scope(token, 200)
     (e,) = _entries()

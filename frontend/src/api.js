@@ -36,12 +36,6 @@ export async function updateItem(itemId, data) {
   return res.json();
 }
 
-export async function fetchScanStatus() {
-  const res = await fetch(`${API_BASE_URL}/api/bom/scan-status`);
-  if (!res.ok) throw new Error('Failed to fetch scan status');
-  return res.json();
-}
-
 export async function getHealth() {
   const res = await fetch(`${API_BASE_URL}/health`);
   if (!res.ok) throw new Error('Backend is offline');
@@ -61,39 +55,6 @@ export async function saveRules(rules) {
     body: JSON.stringify(rules)
   });
   if (!res.ok) throw new Error('Failed to save category rules');
-  return res.json();
-}
-
-export async function fetchProblemDefinitions() {
-  const res = await fetch(`${API_BASE_URL}/api/bom/problem-definitions`);
-  if (!res.ok) throw new Error('Failed to fetch problem definitions');
-  return res.json();
-}
-
-export async function saveProblemDefinitions(definitions) {
-  const res = await fetch(`${API_BASE_URL}/api/bom/problem-definitions`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(definitions)
-  });
-  if (!res.ok) throw new Error('Failed to save problem definitions');
-  return res.json();
-}
-
-export async function fetchProblemDefinitionCount(definitionId) {
-  const res = await fetch(`${API_BASE_URL}/api/bom/problem-definitions/${definitionId}/count`);
-  if (!res.ok) {
-    if (res.status === 404) return { id: definitionId, count: null, status: 'unsaved' };
-    throw new Error(`Failed to fetch count for definition ${definitionId}`);
-  }
-  return res.json();
-}
-
-export async function triggerRescan() {
-  const res = await fetch(`${API_BASE_URL}/api/bom/scan/rescan`, {
-    method: 'POST'
-  });
-  if (!res.ok) throw new Error('Failed to trigger rescan');
   return res.json();
 }
 

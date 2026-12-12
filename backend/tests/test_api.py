@@ -48,16 +48,6 @@ def test_update_item_success(mock_baserow_client):
         assert response.json == mock_item
         mock_instance.update_item.assert_called_once_with(1, {"Item description": "Updated"})
 
-@patch('app.main.BaserowClient')
-def test_get_scan_status(mock_baserow_client):
-    mock_instance = mock_baserow_client.return_value
-    mock_instance.scanner.status = "completed"
-
-    app = create_app()
-    with app.test_client() as test_client:
-        response = test_client.get('/api/bom/scan-status')
-        assert response.status_code == 200
-        assert response.json == {"status": "completed"}
 
 @patch('app.main.BaserowClient')
 def test_get_rules_success(mock_baserow_client):
@@ -98,69 +88,6 @@ def test_update_rules_success(mock_baserow_client):
         assert response.json == {"status": "success", "rules": mock_rules}
         mock_instance.save_rules.assert_called_once_with(mock_rules)
 
-@patch('app.main.BaserowClient')
-def test_get_problem_definitions_success(mock_baserow_client):
-    mock_instance = mock_baserow_client.return_value
-    mock_defs = [{"id": "rule_1", "name": "Rule 1", "rule": {}}]
-    mock_instance.scanner.load_definitions.return_value = mock_defs
-
-    app = create_app()
-    with app.test_client() as test_client:
-        response = test_client.get('/api/bom/problem-definitions')
-        assert response.status_code == 200
-        assert response.json == mock_defs
-
-@patch('app.main.BaserowClient')
-def test_update_problem_definitions_success(mock_baserow_client):
-    mock_instance = mock_baserow_client.return_value
-    mock_defs = [{"id": "rule_1", "name": "Rule 1", "rule": {}}]
-    mock_instance.scanner.save_definitions.return_value = True
-    mock_instance.scanner.load_definitions.return_value = mock_defs
-
-    app = create_app()
-    with app.test_client() as test_client:
-        response = test_client.post('/api/bom/problem-definitions', json=mock_defs)
-        assert response.status_code == 200
-        assert response.json == {"status": "success", "definitions": mock_defs}
-        mock_instance.scanner.save_definitions.assert_called_once_with(mock_defs)
-        mock_instance.scanner.reset.assert_called_once()
-        mock_instance.scanner.start_scan.assert_called_once_with(mock_instance)
-
-@patch('app.main.BaserowClient')
-def test_get_definition_count_success(mock_baserow_client):
-    mock_instance = mock_baserow_client.return_value
-    mock_instance.scanner.get_problem_count.return_value = (5, "completed")
-
-    app = create_app()
-    with app.test_client() as test_client:
-        response = test_client.get('/api/bom/problem-definitions/rule_1/count')
-        assert response.status_code == 200
-        assert response.json == {"id": "rule_1", "count": 5, "status": "completed"}
-        mock_instance.scanner.get_problem_count.assert_called_once_with("rule_1")
-
-@patch('app.main.BaserowClient')
-def test_get_definition_count_not_found(mock_baserow_client):
-    mock_instance = mock_baserow_client.return_value
-    mock_instance.scanner.get_problem_count.return_value = (None, "not_found")
-
-    app = create_app()
-    with app.test_client() as test_client:
-        response = test_client.get('/api/bom/problem-definitions/rule_nonexistent/count')
-        assert response.status_code == 404
-        assert response.json == {"id": "rule_nonexistent", "count": None, "status": "unsaved"}
-        mock_instance.scanner.get_problem_count.assert_called_once_with("rule_nonexistent")
-
-@patch('app.main.BaserowClient')
-def test_trigger_rescan_success(mock_baserow_client):
-    mock_instance = mock_baserow_client.return_value
-
-    app = create_app()
-    with app.test_client() as test_client:
-        response = test_client.post('/api/bom/scan/rescan')
-        assert response.status_code == 200
-        assert response.json == {"status": "running"}
-        mock_instance.scanner.reset.assert_called_once()
-        mock_instance.scanner.start_scan.assert_called_once_with(mock_instance)
 
 @patch('app.main.BaserowClient')
 def test_get_manufacturers_success(mock_baserow_client):
@@ -226,6 +153,7 @@ def test_get_items_success(mock_baserow_client):
             "Purchase UoM": [{"id": 3, "value": "Piece"}],
             "Consumption UoM": [{"id": 5, "value": "Centimeter"}],
             "tbd": None,
+            "old_rev": [],
         }]
         mock_instance.get_items.assert_called_once()
 
@@ -777,14 +705,6 @@ def test_get_uoms_success(mock_baserow_client):
         assert response.status_code == 200
         assert response.json == mock_uoms
         mock_instance.get_uoms.assert_called_once()
-
-
-
-
-
-
-
-
 
 
 def test_each_request_fetches_a_table_once_until_it_writes():

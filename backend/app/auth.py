@@ -63,13 +63,9 @@ ROUTE_ROLES: Dict[Tuple[str, str], str] = {
     ("POST", "/api/bom/items/<int:item_id>/duplicate"): E,
     ("POST", "/api/bom/items/<int:item_id>/revision"): E,
     ("GET", "/api/bom/items/<int:item_id>/revision-assessment"): V,
-    ("GET", "/api/bom/scan-status"): V,
     ("GET", "/api/bom/rules"): V,
     ("GET", "/api/bom/states"): V,
     ("GET", "/api/bom/templates"): V,
-    ("GET", "/api/bom/problem-definitions"): V,
-    ("GET", "/api/bom/problem-definitions/<string:definition_id>/count"): V,
-    ("POST", "/api/bom/scan/rescan"): V,          # re-runs the problem scan; changes no data
     ("POST", "/api/bom/upload-file"): E,
     ("POST", "/api/bom/assembly"): E,
     ("PATCH", "/api/bom/assembly/<int:edge_id>"): E,
@@ -114,7 +110,6 @@ ROUTE_ROLES: Dict[Tuple[str, str], str] = {
     # Settings
     ("POST", "/api/bom/rules"): A,
     ("POST", "/api/bom/templates"): A,
-    ("POST", "/api/bom/problem-definitions"): A,
     ("POST", "/api/bom/production-targets"): E,  # what the workshop plans to build
     ("GET", "/api/logs/config"): A,
     ("POST", "/api/logs/config"): A,
@@ -147,7 +142,7 @@ VIEWER_TOOLS = {
     "list_pn_categories", "list_item_lifecycle_states", "list_manufacturers_and_suppliers",
     "list_manufacturers", "list_suppliers", "list_contacts", "list_item_files", "download_item_file",
     "list_changes", "list_backups", "list_approved_manufacturers", "get_revision_assessment",
-    "list_problem_definitions", "find_bom_problems", "get_production_requirements",
+    "find_flagged_items", "get_production_requirements",
 }
 EDITOR_TOOLS = {
     "create_item", "update_item", "create_item_revision", "create_bom_edge", "delete_bom_edge",
