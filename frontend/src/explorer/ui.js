@@ -1,7 +1,7 @@
 // Shared UI helpers of the BOM explorer: busy buttons, toasts, confirm dialog, search highlighting.
 
-import { isBusy, setIsBusy } from './state.js';
 import { escapeHtml } from '../escape.js';
+import { isBusy, setIsBusy } from './state.js';
 
 export function setButtonLoading(btn, loadingHtml = '<i class="fa-solid fa-spinner fa-spin"></i>') {
   if (!btn) return () => {};

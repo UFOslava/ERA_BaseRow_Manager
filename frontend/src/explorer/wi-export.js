@@ -1,9 +1,9 @@
 // Work instruction .docx export dialog. Importing this module wires up its buttons.
 
-import { escapeHtml } from '../escape.js';
 import { exportWiDocument, fetchWiTemplates } from '../api.js';
-import { showToast } from './ui.js';
+import { escapeHtml } from '../escape.js';
 import { currentInstructionParentId, currentInstructionSetIndex } from './state.js';
+import { showToast } from './ui.js';
 
 let wiExportParentId = null;
 let wiExportSetIndex = null;
