@@ -23,6 +23,7 @@
 - [Setup & Configuration](#️-setup--configuration)
 - [Sign-in & Roles](#-sign-in--roles)
 - [Model Context Protocol (MCP) Server](#-model-context-protocol-mcp-server)
+- [Backups & Restore](#-backups--restore)
 - [Running with Docker](#-running-with-docker)
 - [Local Development & Testing](#-local-development--testing)
 - [Project Structure](#-project-structure)
@@ -67,7 +68,10 @@ Traditional commercial and open-source enterprise ERP solutions—most notably *
 - **Item markers (TBD and Old rev):** A price of 0 or no price counts as TBD, never free. Tree rows and item pages show a TBD badge for a missing price or a placeholder manufacturer, cost totals that include a TBD price say they are incomplete, and the TBD button in the explorer lists every TBD item. Active assemblies whose BOM points at an older revision of a part get an Old rev badge. Logic: `backend/app/tbd.py`, `backend/app/old_rev.py`; API `GET /api/bom/tbd`; MCP tool `find_flagged_items`. They replaced the rule-based BOM problems finder (retired 2026-12-12).
 - **Production Requirements:** Set how many of each deliverable product the workshop plans to build (e.g. 20 Nova tips, 5 Novas) on the product's page or in Settings > Production Targets; it is stored in the item field `Production Target`. Every item page then shows a table of the targets that use the item, the quantity per unit and the total needed, through every BOM level. It uses the Inventory Requirement Report's quantity helpers (Measurement, Blackbox, Purchase UoM). Results are written to the Baserow table `Production Requirements` (changed rows only, not audited, left out of backups because the app rebuilds it) and recalculated on startup, when a target is set, and after any audited write (UI or MCP). Direct Baserow edits are not watched; use the item page's recalculate button after one. Create the field and table with `python -m app.migrate_production --apply`. MCP tool: `get_production_requirements`.
 - **Part Number (PN) Categorization & Revision Tracking:** Prefix-based categorization (e.g., Raw Materials, Mechanical COTS, Electrical Custom, Packaging) and alphanumeric revision management.
-- **Item Lifecycle State Management:** Clear status gating (*Production Use*, *Engineering Use*, *Finish Stock*, *EOL*, *Discard*).
+- **Item Lifecycle States (QI-001):** Every item revision has one of five states: *Development*, *Released*, *Superseded*, *EOL* or *Obsolete*. An item with no State counts as Development. Superseded and EOL items carry a disposition for their remaining stock. The legacy *Engineering Use* state is read as Development. Rules live in `backend/app/qi_rules.py`; the one-off migration to these states is `python -m app.migrate_qi001` (dry run by default, `--apply --confirm-apply` to write, after a safety backup).
+- **Revision Assessment:** A new revision is created through a short questionnaire (interchangeability, form, fit and function, MPN change, patient contact, whether old and new must coexist), shown with the item's where-used list. The answers decide whether the new revision is allowed and which dispositions the old stock may get (*Use up*, *Rework*, *Scrap*, *Return to supplier*, *Hold*). The record is stored on the new revision in the `Revision Assessment` field and in the audit log. Same logic for the web dialog and the MCP tool `create_item_revision` (`backend/app/revision_assessment.py`); `get_revision_assessment` returns the questionnaire.
+- **Approved Manufacturer List (AML):** The `Approved Manufacturers` table links each item revision to its manufacturer part numbers with a status (*Approved*, *Alternate*, *Not approved*, *To review*). By default at most one MPN is Approved per revision (`ERA_AML_ONE_APPROVED_PER_REVISION`).
+- **Item Search:** One matcher for the item picker, the Flat BOM view and the MCP tool `search_items` (`backend/app/item_search.py`, mirrored in `frontend/src/explorer/search.js`; keep the two in step). It matches part numbers typed with or without dividers, partial MPNs, manufacturer names and descriptions, and ranks exact part number hits first. Baserow's own `?search=` is not used, because it matches whole words only and skips link fields.
 - **Manufacturer & Supplier Directory:** Contact, vendor, and manufacturer directory linking parts directly to external distributors and datasheets.
 
 ### 📦 Purchase Kit Model
@@ -162,6 +166,7 @@ When deploying with Dockge, put the same values in the stack's `.env` pane inste
 | `BASEROW_TABLE_ITEM_STATES` | Item lifecycle states | `48537` |
 | `BASEROW_TABLE_WI_TEMPLATES` | Work instruction `.docx` templates | `48538` |
 | `BASEROW_TABLE_MANUFACTURERS` / `_SUPPLIERS` / `_CONTACTS` | Directory tables | `683` / `682` / `684` |
+| `BASEROW_TABLE_APPROVED_MANUFACTURERS` | Approved Manufacturer List (item revision to MPN) | |
 | `VITE_API_URL` | Backend URL the frontend calls (baked in at build time) | `http://localhost:5000` |
 | `FRONTEND_PORT`, `BACKEND_PORT`, `MCP_PORT` | Host ports | `3000`, `5000`, `8001` |
 | `MCP_AUTH_TOKEN` | Shared MCP token. When it is empty and no per-agent token exists, MCP refuses every request. Kept as the `agent:legacy` admin token until every agent has its own token. | |
@@ -173,6 +178,9 @@ When deploying with Dockge, put the same values in the stack's `.env` pane inste
 | `ERA_AUTH_DB` | Sessions and agent tokens database | `/app/data/auth.sqlite` |
 | `ERA_AUDIT_LOG` | Audit log path, or `off` | `audit_log.jsonl` in the backups volume |
 | `BASEROW_TABLE_PRODUCTION_REQUIREMENTS` | Calculated production requirements (derived, not backed up) | |
+| `ERA_AML_ONE_APPROVED_PER_REVISION` | Allow at most one Approved MPN per item revision | `true` |
+| `ERA_FFF_ENFORCEMENT` | When the revision assessment's form-fit-function rule applies: `released_only` or `always` | `released_only` |
+| `ERA_LOG_LEVEL` | Backend log level | `INFO` |
 
 ### 3. Table discovery & schema initialization
 
@@ -222,9 +230,10 @@ Clients authenticate with `Authorization: Bearer <token>`, `X-API-Key: <token>`,
 
 Every write tool accepts `dry_run=true`, which writes nothing and returns the planned changes as a before/after diff. A real write returns a `change_id` and is recorded in the audit log. `list_changes` shows recent writes and `revert_change(change_id, confirm=true)` undoes one without restoring a backup (deletes cannot be undone this way; use a backup).
 
-### Tool catalog (42 tools)
+### Tool catalog (47 tools)
 
-- **Items:** `search_items`, `get_item_details`, `create_item`, `update_item`, `create_item_revision`
+- **Items:** `search_items`, `get_item_details`, `create_item`, `update_item`, `create_item_revision`, `get_revision_assessment`, `find_flagged_items`
+- **Approved manufacturers:** `list_approved_manufacturers`, `add_approved_manufacturer`, `update_approved_manufacturer`
 - **Files:** `list_item_files`, `upload_item_file`, `remove_item_file`, `download_item_file`, `upload_directory_logo`
 - **BOM structure:** `get_bom_tree`, `get_where_used`, `create_bom_edge`, `delete_bom_edge`, `scan_bom_duplicates`, `find_assemblies_missing_instructions`
 - **Work instructions:** `get_work_instructions`, `create_or_update_wi_step`, `delete_wi_step`, `audit_bom_balance`
@@ -247,6 +256,20 @@ Local stdio (Claude Desktop, Antigravity):
 ```
 
 Remote: point the client at `https://<your-host>/mcp` (or `/sse`) and give it its agent token as a Bearer token.
+
+---
+
+## 💾 Backups & Restore
+
+[`backend/app/backup_manager.py`](backend/app/backup_manager.py) snapshots every ERA table (rows and attached files) into the `backend-backups` volume. It uses the database token and the configured table ids; no Baserow admin login is needed.
+
+- **Automatic:** one backup each evening (between 20:00 and midnight, server time). Daily backups are kept 14 days and Thursday backups 52 weeks. A safety backup is taken before every restore.
+- **Manual and milestone backups** (for example before a migration) are never pruned; only a person deletes them.
+- A backup that could not read every table or file is flagged as incomplete.
+- Restore from Settings > Backups or with the MCP tool `restore_backup` (admin only). Restore keeps attachment names and writes values the way Baserow accepts them.
+- The derived `Production Requirements` table is left out; the app rebuilds it.
+
+[`scripts/restore-sandbox/`](scripts/restore-sandbox/README.md) restores a real backup into a throwaway Baserow with no route to the live stack and checks every row, link and file. Results of the first run: [docs/RESTORE-TEST.md](docs/RESTORE-TEST.md).
 
 ---
 
@@ -305,14 +328,23 @@ GitHub Actions runs both suites on every push and pull request ([`.github/workfl
 │   │   ├── baserow_client.py    # Baserow API client and BOM logic
 │   │   ├── baserow_init.py      # Table discovery, schema check and seeding
 │   │   ├── backup_manager.py    # Baserow snapshots and restore
+│   │   ├── item_search.py       # Item matching and ranking (mirrors explorer/search.js)
+│   │   ├── qi_rules.py          # QI-001 lifecycle states, dispositions, AML statuses
+│   │   ├── revision_assessment.py   # New-revision questionnaire and record
+│   │   ├── migrate_qi001.py     # One-off QI-001 migration (dry run by default)
+│   │   ├── tbd.py, old_rev.py   # TBD price/manufacturer and Old rev markers
+│   │   ├── production_requirements.py, migrate_production.py  # Production targets and requirements
 │   │   ├── wi_export.py         # Work instruction .docx export
 │   │   └── inventory_report.py  # Build-quantity inventory report (XLSX)
 │   └── tests/                   # pytest suite (with a fake Baserow)
 ├── frontend/
 │   ├── *.html                   # Pages: BOM explorer, settings, relation map, manufacturers
 │   ├── src/                     # Page scripts, API client, shared helpers
+│   │   ├── main.js              # BOM explorer start-up: wires the modules below
+│   │   └── explorer/            # Explorer modules: tree, item page, dialogs, WI editor, search, TBD, production requirements
 │   └── tests/                   # vitest suite
 ├── scripts/                     # Init, Docker, dev and test runners (PowerShell + Bash)
+│   └── restore-sandbox/         # Isolated restore test for a real backup
 ├── docs/                        # Runbooks: auth checklist, restore test
 ├── VISION.md, AGENTS.md, TASKS.md
 └── README.md
