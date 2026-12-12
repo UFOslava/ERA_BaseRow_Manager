@@ -133,7 +133,7 @@ class FakeClient:
 @pytest.fixture
 def store(tmp_path):
     audit = tmp_path / "audit_log.jsonl"
-    return ProductionRequirements(data_dir=str(tmp_path), max_age=600, audit_log_path=str(audit)), audit
+    return ProductionRequirements(data_dir=str(tmp_path), audit_log_path=str(audit)), audit
 
 
 def test_results_are_stored_and_survive_a_restart(store, tmp_path):
@@ -144,7 +144,7 @@ def test_results_are_stored_and_survive_a_restart(store, tmp_path):
     assert reqs.wait(5)
     item = reqs.for_item(3)
     assert item["total_required"] == 150 and item["stale"] is False and item["target_count"] == 2
-    again = ProductionRequirements(data_dir=str(tmp_path), max_age=600, audit_log_path=str(audit))
+    again = ProductionRequirements(data_dir=str(tmp_path), audit_log_path=str(audit))
     assert again.for_item(3)["total_required"] == 150
     assert again.for_item(2)["own_target"] == 20
 
@@ -175,16 +175,6 @@ def test_request_on_stale_results_recalculates_in_background(store):
     assert client.calls == 1
     assert reqs.for_item(3, client)["total_required"] == 150
     assert client.calls == 1  # fresh: no second calculation
-
-
-def test_old_results_expire(store):
-    reqs, _ = store
-    reqs.max_age = 1
-    reqs.save_targets(TARGETS)
-    reqs.start(FakeClient())
-    reqs.wait(5)
-    reqs.results["calculated_at"] = time.time() - 5
-    assert reqs.stale_reason() == "older than the maximum age"
 
 
 def test_failed_calculation_is_reported(store):

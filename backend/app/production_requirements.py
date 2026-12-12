@@ -12,9 +12,9 @@ configured production targets (for example 20 Nova tips and 5 Novas).
   page shows them straight after a restart. They are recalculated
     * on startup,
     * when the targets change,
-    * after any audited write (UI or MCP: the audit log changes), and
-    * when they are older than ERA_REQUIREMENTS_MAX_AGE seconds (default 600), which catches
-      edits made directly in Baserow.
+    * after any audited write (UI or MCP: the audit log changes).
+  Baserow itself is a maintenance hatch, not an input method, so it is not watched; use the
+  recalculate button (or MCP refresh=true) after a manual edit there.
   A stale result is still served (flagged "stale") while the new one is calculated in the
   background; the item page polls until it is fresh.
 """
@@ -129,18 +129,12 @@ def compute_requirements(bom_rows, assembly_rows, uom_rows, targets):
 class ProductionRequirements:
     """Targets, stored results and background recalculation (one instance shared per process)."""
 
-    def __init__(self, data_dir=None, max_age=None, audit_log_path=None):
+    def __init__(self, data_dir=None, audit_log_path=None):
         if data_dir is None:
             data_dir = _default_data_dir()
         self.data_dir = data_dir
         self.targets_path = os.path.join(data_dir, TARGETS_FILE)
         self.results_path = os.path.join(data_dir, RESULTS_FILE)
-        if max_age is None:
-            try:
-                max_age = float(os.getenv("ERA_REQUIREMENTS_MAX_AGE", "600"))
-            except ValueError:
-                max_age = 600.0
-        self.max_age = max_age
         self._audit_log_path = audit_log_path
         self._lock = threading.Lock()
         self._done = threading.Event()
@@ -218,8 +212,6 @@ class ProductionRequirements:
             return "targets changed"
         if res.get("audit_mtime") != self._audit_mtime():
             return "BOM changed"
-        if self.max_age and time.time() - float(res.get("calculated_at") or 0) > self.max_age:
-            return "older than the maximum age"
         return None
 
     # ------------------------------------------------------------------ calculation
