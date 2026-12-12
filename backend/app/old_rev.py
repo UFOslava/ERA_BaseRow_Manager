@@ -36,8 +36,11 @@ def _full_pn(row) -> str:
 
 
 def _rank(row) -> int:
+    """State rank (0 Released, 1 Development, 2 Superseded, 3 EOL, 4 Obsolete).
+    No State (or an unknown one) counts as Development, the default state (Slava, 2026-12-12)."""
     bc = _baserow()
-    return bc._lifecycle_state_rank(bc._extract_lifecycle_state(row or {}))
+    rank = bc._lifecycle_state_rank(bc._extract_lifecycle_state(row or {}))
+    return 1 if rank == 5 else rank
 
 
 def old_rev_by_id(bom_rows, assembly_rows) -> dict:

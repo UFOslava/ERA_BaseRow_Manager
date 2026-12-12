@@ -290,3 +290,14 @@ def test_real_client_item_page_shows_old_rev(monkeypatch):
     assert client.get_item(1)["old_rev"] == ["50-00007 Rev.A -> current 50-00007 Rev.B"]
     tree = client.get_bom_tree()
     assert next(n for n in tree if n["id"] == 1)["old_rev"] == ["50-00007 Rev.A -> current 50-00007 Rev.B"]
+
+
+def test_old_rev_treats_an_item_without_state_as_development():
+    from app.old_rev import old_rev_by_id
+    rows = [
+        {"id": 1, "Part Number": "55-00001", "Revision": "A"},  # no State: Development
+        {"id": 10, "Part Number": "50-00007", "Revision": "A", "State": STATES["Superseded"]},
+        {"id": 11, "Part Number": "50-00007", "Revision": "B"},  # no State: Development, more current than Superseded
+    ]
+    edges = [{"id": 1, "Item": [{"id": 1}], "Contains": [{"id": 10}]}]
+    assert old_rev_by_id(rows, edges) == {1: ["50-00007 Rev.A -> current 50-00007 Rev.B"]}
