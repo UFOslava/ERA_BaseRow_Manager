@@ -8,11 +8,12 @@ import {
   applyFilterAndRender, compareItemsWithDirectMatchPriority, itemMatchesQuery, renderHiddenMatchesNotice
 } from './filters.js';
 import { navigateToItem } from './router.js';
+import { tbdBadgeHtml } from './tbd.js';
 import { hasNumericChar, highlightText, isDirectPnOrSearchHelperMatch, matchedFields } from './search.js';
 import {
   allItems, autoExpandedNodes, categoryRules, currentViewMode, disabledCategories, disabledStates,
   expandedNodes, filteredTree, filterHasChildren, filterHasParents, isDefaultMode, isExplicitSearch,
-  itemHasChildrenSet, parentCountsMap, problemsCountMap, rawTree, searchMode, searchQuery,
+  itemHasChildrenSet, parentCountsMap, problemsCountMap, rawTree, searchMode, searchQuery, tbdMap,
   setCurrentViewMode, setIsDefaultMode, STATE_COLORS
 } from './state.js';
 // Explorer tree and flat BOM views: rendering, counts, revisions and sorting.
@@ -336,6 +337,7 @@ export function renderTreeTable() {
     } else {
       probCol.innerHTML = `<span class="prob-badge error">⚠️ ${count} ${count === 1 ? 'issue' : 'issues'}</span>`;
     }
+    probCol.insertAdjacentHTML('beforeend', tbdBadgeHtml(node.tbd));
     
     // Wrap columns into content wrapper
     const contentWrapper = document.createElement('div');
@@ -400,6 +402,7 @@ export function updateProblemsCountMap(nodes) {
     if (!node) return;
     if (node.id !== undefined && node.id !== null) {
       problemsCountMap.set(Number(node.id), node.problems_count !== undefined ? node.problems_count : null);
+      if (node.tbd) tbdMap.set(Number(node.id), node.tbd);
     }
     if (node.children && node.children.length > 0) {
       node.children.forEach(traverse);
@@ -469,6 +472,7 @@ export function normalizeItemForTree(item) {
     has_children: item.has_children,
     has_parents: item.has_parents,
     problems_count: item.problems_count,
+    tbd: item.tbd || null,
     children: item.children || []
   };
 }
@@ -698,6 +702,7 @@ export function renderFlatBomRow(item) {
   } else {
     probCol.innerHTML = `<span class="prob-badge error">⚠️ ${count} ${count === 1 ? 'issue' : 'issues'}</span>`;
   }
+  probCol.insertAdjacentHTML('beforeend', tbdBadgeHtml(item.tbd || tbdMap.get(Number(item.id))));
 
   const contentWrapper = document.createElement('div');
   contentWrapper.className = 'row-content-wrapper';

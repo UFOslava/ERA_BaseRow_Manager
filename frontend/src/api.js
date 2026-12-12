@@ -721,3 +721,9 @@ export async function recalculateProductionRequirements() {
   if (!res.ok) throw new Error('Failed to start the recalculation');
   return res.json();
 }
+
+export async function fetchTbdItems() {
+  const res = await fetch(`${API_BASE_URL}/api/bom/tbd`);
+  if (!res.ok) throw new Error('Failed to fetch TBD items');
+  return res.json();
+}

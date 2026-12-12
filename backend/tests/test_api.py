@@ -224,7 +224,8 @@ def test_get_items_success(mock_baserow_client):
             "State": {"id": 1, "value": "Production Use"},
             "Full PN": "10-00001 Rev.A",
             "Purchase UoM": [{"id": 3, "value": "Piece"}],
-            "Consumption UoM": [{"id": 5, "value": "Centimeter"}]
+            "Consumption UoM": [{"id": 5, "value": "Centimeter"}],
+            "tbd": None,
         }]
         mock_instance.get_items.assert_called_once()
 

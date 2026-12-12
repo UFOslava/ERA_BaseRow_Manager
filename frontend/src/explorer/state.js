@@ -84,6 +84,7 @@ export let currentViewMode = 'nested'; // 'nested' or 'flat'
 export let parentCountsMap = new Map(); // itemId -> Set of parentIds
 export let itemHasChildrenSet = new Set(); // itemId
 export let problemsCountMap = new Map(); // itemId -> problems_count
+export let tbdMap = new Map(); // itemId -> { price, manufacturer } (TBD flags from the tree)
 
 // --- Setters ---
 export function setRawTree(value) { rawTree = value; }

@@ -61,6 +61,7 @@ import {
   renderFlatBomRow, renderFlatBomTable, renderTreeTable, setViewMode, sortTreeNodesRecursively, updateParentCounts
 } from './explorer/tree.js';
 import { initProductionRequirements } from './explorer/production-requirements.js';
+import { initTbdButton } from './explorer/tbd.js';
 import { setButtonLoading, showConfirmModal, showLoadingToast, showToast, withBusy } from './explorer/ui.js';
 import {
   evaluateInstructionText, initInstructionEventListeners, loadInstructionSetsForItem, openAssemblyInstructionsView, openInstructionStepModal, renderInstructionSetDetailsView,
@@ -765,6 +766,7 @@ if (typeof document !== 'undefined') {
     init();
     initInstructionEventListeners();
     initProductionRequirements();
+    initTbdButton();
   });
 }
 

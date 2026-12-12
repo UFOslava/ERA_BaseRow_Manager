@@ -15,6 +15,7 @@ import {
 } from './dom.js';
 import { loadProductionRequirements } from './production-requirements.js';
 import { navigateToItem } from './router.js';
+import { refreshTbdSummary, renderItemTbdBadges } from './tbd.js';
 import {
   allItems, categoryRules, currentDatasheets, currentGalleryIndex, currentImages, currentItem,
   currentItemId, isBusy, manufacturers, originalData, setCurrentDatasheets, setCurrentGalleryIndex,
@@ -195,6 +196,7 @@ export async function showItemPage(itemId) {
   if (inputSource) inputSource.value = '';
   if (galleryContainer) galleryContainer.innerHTML = '<div class="gallery-placeholder">Loading item details...</div>';
   if (problemsAlertBox) problemsAlertBox.style.display = 'none';
+  renderItemTbdBadges(null);
   if (btnSave) btnSave.disabled = true;
   if (btnRevert) btnRevert.disabled = true;
 
@@ -305,7 +307,8 @@ export async function showItemPage(itemId) {
       manufacturerId: (item["Manufacturer"] && item["Manufacturer"].length > 0) ? item["Manufacturer"][0].id : '',
       purchaseUoM: purUoMId,
       consumptionUoM: conUoMId,
-      price: item["Price per unit"] !== null && item["Price per unit"] !== undefined && item["Price per unit"] !== '' ? parseFloat(item["Price per unit"]) : null,
+      // 0 or no price means TBD (not known yet), never free: the field shows empty with a "TBD" placeholder.
+      price: item["Price per unit"] !== null && item["Price per unit"] !== undefined && item["Price per unit"] !== '' && parseFloat(item["Price per unit"]) > 0 ? parseFloat(item["Price per unit"]) : null,
       lotSize: item["Lot Size"] !== null && item["Lot Size"] !== undefined && item["Lot Size"] !== '' ? parseFloat(item["Lot Size"]) : 1,
       sourcedBy: item["Sourced By"] ? item["Sourced By"].value : 'TBD',
       notes: item["Notes"] || '',
@@ -373,6 +376,7 @@ export async function showItemPage(itemId) {
       }
     }
     
+    renderItemTbdBadges(item.tbd);
     renderItemRelations(item);
     loadProductionRequirements(itemId); // not awaited: the card fills in on its own
     if (inputBlackbox) inputBlackbox.checked = !!item.Blackbox;
@@ -438,7 +442,9 @@ export async function saveChanges() {
     const mfgVal = inputManufacturer && inputManufacturer.value ? [parseInt(inputManufacturer.value, 10)] : [];
     const purUoM = inputPurchaseUoM && inputPurchaseUoM.value ? [parseInt(inputPurchaseUoM.value, 10)] : [];
     const conUoM = inputConsumptionUoM && inputConsumptionUoM.value ? [parseInt(inputConsumptionUoM.value, 10)] : [];
-    const priceVal = inputPrice && inputPrice.value.trim() !== '' ? parseFloat(inputPrice.value) : null;
+    // Empty or 0 is saved as no price (TBD), never as a $0 price.
+    const parsedPrice = inputPrice && inputPrice.value.trim() !== '' ? parseFloat(inputPrice.value) : null;
+    const priceVal = parsedPrice !== null && !isNaN(parsedPrice) && parsedPrice > 0 ? parsedPrice : null;
     const lotSizeVal = inputLotSize && inputLotSize.value.trim() !== '' ? parseFloat(inputLotSize.value) : 1;
     if (isNaN(lotSizeVal) || lotSizeVal <= 0) {
       showToast('Amount in LOT must be greater than 0', 'error');
@@ -488,6 +494,7 @@ export async function saveChanges() {
 
       checkChanges();
       showToast('Item saved successfully.');
+      refreshTbdSummary(); // not awaited: the toolbar count updates on its own
 
       await showItemPage(currentItemId);
     } catch (error) {

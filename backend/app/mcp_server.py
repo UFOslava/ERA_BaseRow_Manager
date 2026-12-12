@@ -254,6 +254,15 @@ class _ItemResolutionKey:
         return self.rev_key > other.rev_key
 
 
+def _item_tbd_flags(client, item_id):
+    """{"price": bool, "manufacturer": bool}: price or manufacturer still TBD (see app/tbd.py), or None."""
+    try:
+        full = client.get_item(item_id)
+        return full.get("tbd") if isinstance(full, dict) else None
+    except Exception:
+        return None
+
+
 def _find_item_by_pn_or_id(client: BaserowClient, identifier: str) -> Optional[Dict[str, Any]]:
     """
     Helper to locate an item row by numeric ID, exact Full PN, or Part Number.
@@ -1526,7 +1535,8 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                 ),
                 "used_in_assemblies_count": len(parents),
                 "has_photos": bool(item.get("Image")),
-                "has_datasheets": bool(item.get("Datasheet"))
+                "has_datasheets": bool(item.get("Datasheet")),
+                "tbd": _item_tbd_flags(client, item_id),
             }
             if "_ambiguous_matches" in item:
                 summary["_ambiguous_matches"] = item["_ambiguous_matches"]
@@ -3661,6 +3671,11 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
             `subtotal_cost` - `unit_price * required_quantity`
         - `total_estimated_unit_bom_cost` sums `subtotal_cost`, i.e. it is a per-piece-based estimate.
           Verify `lot_size` on high-value lines before quoting a purchasing total.
+        - A price of 0 or an empty price means TBD (not known yet), never free. Such a line has
+          `unit_price`/`subtotal_cost` null; it has `price_tbd: true` when the part needs a price
+          of its own (kit and blackbox contents and built assemblies do not). When any line is TBD,
+          `cost_complete` is false and `tbd_price_count` says how many lines are missing from
+          `total_estimated_unit_bom_cost`: quote that total as a lower bound only.
 
         Args:
             part_number_or_id: Part Number or Row ID of the assembly to build.
@@ -3694,6 +3709,8 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
             bom_rows = client._get_all_rows(client.table_bom)
             assembly_rows = client._get_all_rows(client.table_assembly)
             bom_map = {r["id"]: r for r in bom_rows}
+            from app.tbd import tbd_by_id
+            tbd_flags = tbd_by_id(bom_rows, assembly_rows)
 
             parent_to_children = build_children_map(assembly_rows)
 
@@ -3725,6 +3742,7 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
 
             exploded_list = []
             total_est_cost = 0.0
+            tbd_price_count = 0
             for pn_key, entries in pn_groups.items():
                 sorted_entries = sorted(
                     entries,
@@ -3751,9 +3769,14 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                 if lot_size <= 0:
                     lot_size = 1.0
 
-                p_unit = lot_price / lot_size
-                subtotal = p_unit * total_qty
-                total_est_cost += subtotal
+                price_known = lot_price > 0  # 0 / empty = TBD, not free
+                p_unit = lot_price / lot_size if price_known else None
+                subtotal = p_unit * total_qty if price_known else None
+                if price_known:
+                    total_est_cost += subtotal
+                line_tbd = (not price_known) and any(tbd_flags.get(e[0], {}).get("price") for e in entries)
+                if line_tbd:
+                    tbd_price_count += 1
 
                 rep_name, _ = _extract_name_desc(rep_part)
                 line = {
@@ -3762,10 +3785,11 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                     "name": rep_name,
                     "category": rep_part.get("Category"),
                     "required_quantity": total_qty,
-                    "unit_price": round(p_unit, 6),
-                    "lot_price": round(lot_price, 5),
+                    "unit_price": round(p_unit, 6) if price_known else None,
+                    "lot_price": round(lot_price, 5) if price_known else None,
                     "lot_size": lot_size,
-                    "subtotal_cost": round(subtotal, 4)
+                    "subtotal_cost": round(subtotal, 4) if price_known else None,
+                    "price_tbd": line_tbd,
                 }
                 if len(entries) > 1:
                     collapsed = []
@@ -3787,6 +3811,8 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
                 },
                 "total_unique_terminal_parts": len(exploded_list),
                 "total_estimated_unit_bom_cost": round(total_est_cost, 2),
+                "cost_complete": tbd_price_count == 0,
+                "tbd_price_count": tbd_price_count,
                 "required_parts": exploded_list
             }, indent=2)
         except Exception as e:

@@ -70,6 +70,7 @@
           </button>
         </div>
         <div class="search-and-actions">
+          <button id="btn-tbd" class="btn btn-secondary btn-tbd" title="Items with a TBD price or manufacturer"><i class="fa-solid fa-circle-question"></i> TBD<span class="tbd-count">…</span></button>
           <button id="btn-refresh" class="btn btn-secondary">Refresh Tree</button>
           <div class="search-box">
             <input type="text" id="search-input" placeholder="Search BOM (Enter to search, e.g. '30 59' or 'M3 8')...">
@@ -110,6 +111,7 @@
           <span id="title-pn" class="title-pn"></span>
           <span class="divider">&bull;</span>
           <span id="title-desc" class="title-desc"></span>
+          <span id="title-tbd" class="title-tbd"></span>
         </h1>
         <div id="revision-tags-container" class="revision-tags-container"></div>
       </div>
@@ -223,7 +225,7 @@
                 <label for="input-price" style="font-size: 0.78rem; color: var(--text-secondary); margin-bottom: 0.25rem; display: block;">Total Price</label>
                 <div class="price-input-wrapper">
                   <span class="currency-symbol">$</span>
-                  <input type="number" id="input-price" class="form-input" step="any" min="0" placeholder="0.00">
+                  <input type="number" id="input-price" class="form-input" step="any" min="0" placeholder="TBD">
                 </div>
               </div>
               <div class="price-field-group" style="flex: 1; min-width: 100px;">
@@ -234,7 +236,7 @@
                 <label for="input-unit-price" style="font-size: 0.78rem; color: var(--text-secondary); margin-bottom: 0.25rem; display: block;">Unit Price</label>
                 <div class="price-input-wrapper">
                   <span class="currency-symbol">$</span>
-                  <input type="number" id="input-unit-price" class="form-input" step="any" min="0" placeholder="0.00">
+                  <input type="number" id="input-unit-price" class="form-input" step="any" min="0" placeholder="TBD">
                 </div>
               </div>
             </div>

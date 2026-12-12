@@ -56,6 +56,7 @@ ROUTE_ROLES: Dict[Tuple[str, str], str] = {
     ("GET", "/api/bom/items/<int:item_id>/inventory-report"): V,
     ("GET", "/api/bom/items/<int:item_id>/production-requirements"): V,
     ("GET", "/api/bom/production-targets"): V,
+    ("GET", "/api/bom/tbd"): V,  # items whose price or manufacturer is still TBD
     ("POST", "/api/bom/production-requirements/recalculate"): V,  # recalculates; changes no data
     ("PATCH", "/api/bom/items/<int:item_id>"): E,
     ("POST", "/api/bom/items/<int:item_id>/recategorize"): E,

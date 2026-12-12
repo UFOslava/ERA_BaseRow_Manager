@@ -13,6 +13,7 @@ from collections import defaultdict
 from dotenv import load_dotenv
 from PIL import Image as PILImage
 from app.item_search import search_rows, value_text
+from app.tbd import item_tbd, tbd_by_id
 
 from app.qi_rules import (
     DISPOSITION_OPTIONS,
@@ -607,6 +608,7 @@ class ProblemScanner:
         instruction_rows = client._get_all_rows(client.table_instructions)
 
         bom_map = {r["id"]: r for r in bom_rows}
+        tbd_flags = tbd_by_id(bom_rows, assembly_rows)
 
         # Identify child IDs and parent IDs in Assembly
         child_ids = set()
@@ -867,6 +869,9 @@ class ProblemScanner:
 
             computed, notes = item_computed_fields(row)
             notes["has_stale_revision"] = "; ".join(stale_revision_targets)
+            price_tbd = bool(tbd_flags.get(pid, {}).get("price"))
+            computed["price_tbd"] = "true" if price_tbd else "false"
+            notes["price_tbd"] = "price TBD (empty or 0)" if price_tbd else ""
             row_details = []
             for definition in definitions:
                 rule = definition.get("rule")
@@ -1811,6 +1816,8 @@ class BaserowClient:
                 return raw_state.get("value", "Unknown")
             return str(raw_state)
 
+        tbd_flags = tbd_by_id(bom_rows, assembly_rows)
+
         # Collect qualifying root nodes
         matching = []
         for row in bom_rows:
@@ -1837,7 +1844,8 @@ class BaserowClient:
                 "quantity_label": "Root",
                 "pcb_symbol": "N/A",
                 "children": [],
-                "problems_count": len(self.scanner.problems.get(row_id, [])) if self.scanner.status == "completed" else None
+                "problems_count": len(self.scanner.problems.get(row_id, [])) if self.scanner.status == "completed" else None,
+                "tbd": tbd_flags.get(row_id),
             })
 
         # Sort by id for stable pagination
@@ -1898,6 +1906,7 @@ class BaserowClient:
             parent_to_children[parent_id].append(rel)
 
         top_level_ids = [pid for pid in bom_map.keys() if pid not in child_ids]
+        tbd_flags = tbd_by_id(bom_rows, assembly_rows)
 
         def build_branch(part_id, visited):
             part = bom_map.get(part_id)
@@ -2062,6 +2071,7 @@ class BaserowClient:
                 "manufacturer": value_text(part.get("Manufacturer")),
                 "state": state_val,
                 "problems_count": problems_count,
+                "tbd": tbd_flags.get(part_id),
                 "pn_tag": self.get_pn_tag(part.get("Part Number")),
                 "children": children
             }
@@ -2429,6 +2439,11 @@ class BaserowClient:
 
         item["contained_items"] = contained_items
         item["containing_items"] = containing_items
+        item["tbd"] = item_tbd(
+            item,
+            has_children=bool(contained_items),
+            parents=[bom_map[r["id"]] for r in containing_items if r.get("id") in bom_map],
+        )
         return item
 
     def get_items(self):

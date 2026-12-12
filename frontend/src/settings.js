@@ -538,6 +538,10 @@ const PROBLEM_FIELD_CONFIGS = {
     type: 'binary',
     label: 'Has the TBD placeholder manufacturer'
   },
+  'price_tbd': {
+    type: 'binary',
+    label: 'Price TBD (needs a price, has none or 0)'
+  },
   'has_sourcing_info': {
     type: 'binary',
     label: 'Has MPN or source link'
@@ -759,6 +763,7 @@ function buildRuleUI(node, parentGroup = null, onUpdate, definitionId = null) {
       <option value="has_manufacturer">Has a real manufacturer (not TBD)</option>
       <option value="has_placeholder_manufacturer">Has the TBD placeholder manufacturer</option>
       <option value="has_sourcing_info">Has MPN or source link</option>
+      <option value="price_tbd">Price TBD (needs a price, has none or 0)</option>
       <option value="pn_prefix">PN prefix</option>
       <option value="is_retired">Is EOL or Do Not Use</option>
     `;

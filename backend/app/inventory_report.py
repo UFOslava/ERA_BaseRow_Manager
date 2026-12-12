@@ -7,6 +7,7 @@ Tab 2: Flat BOM Requirements (aggregated terminal & blackbox parts sorted by Ful
 
 import io
 import openpyxl
+from app.tbd import tbd_by_id
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
 
@@ -41,13 +42,18 @@ def item_sourced_by(part) -> str:
 
 
 def item_unit_price(part):
-    """Price of one unit: 'Price per unit' (or 'Price') divided by 'Lot Size' when that is set."""
+    """
+    Price of one unit: 'Price per unit' (or 'Price') divided by 'Lot Size' when that is set.
+    None when the price is not known: empty, or 0 (0 means TBD, never free; see app/tbd.py).
+    """
     if not part:
         return None
     p = part.get("Price per unit") if part.get("Price per unit") is not None else part.get("Price")
     if p is not None and str(p).strip() != "":
         try:
             base_price = float(p)
+            if base_price <= 0:
+                return None
             lot_size = part.get("Lot Size")
             if lot_size is not None and str(lot_size).strip() != "":
                 try:
@@ -161,6 +167,11 @@ def generate_inventory_report(client, item_id: int, target_build_qty: float = 1.
     uom_map = {r["id"]: r for r in uom_rows}
 
     bom_map = {row["id"]: row for row in bom_rows}
+    tbd_flags = tbd_by_id(bom_rows, assembly_rows)
+
+    def price_tbd(part_id):
+        return bool(tbd_flags.get(part_id, {}).get("price"))
+
     root_item = bom_map.get(item_id)
     if not root_item:
         raise ValueError(f"Item #{item_id} not found in BOM database.")
@@ -206,6 +217,7 @@ def generate_inventory_report(client, item_id: int, target_build_qty: float = 1.
                 "part": child_part,
                 "unit_qty": final_unit_qty,
                 "price": get_price(child_part),
+                "price_tbd": price_tbd(cid),
                 "is_blackbox": is_blackbox
             })
 
@@ -372,6 +384,29 @@ def generate_inventory_report(client, item_id: int, target_build_qty: float = 1.
     total_border = Border(left=border_thin, right=border_thin, top=border_thin, bottom=border_double)
 
     currency_format = "$#,##0.00;($#,##0.00);\"-\""
+    tbd_fill = PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_type="solid")
+    tbd_font = Font(name=font_name, size=10, bold=True, color="9C5700")
+    incomplete_font = Font(name=font_name, size=11, bold=True, color="9C5700")
+
+    def write_price(cell, price, is_tbd, font):
+        """A known price, 'TBD' (highlighted) or empty. Cost formulas skip non-numbers."""
+        if price is not None:
+            cell.value = price
+            cell.number_format = currency_format
+            cell.font = font
+        elif is_tbd:
+            cell.value = "TBD"
+            cell.font = tbd_font
+            cell.fill = tbd_fill
+        else:
+            cell.value = ""
+            cell.font = font
+
+    def incomplete_label(base, part_ids):
+        n = len(part_ids)
+        if not n:
+            return base
+        return f"{base.rstrip(':')} (incomplete: {n} {'part' if n == 1 else 'parts'} with TBD price):"
     qty_format = "#,##0.##"
 
     root_full_pn = get_full_pn(root_item)
@@ -424,6 +459,7 @@ def generate_inventory_report(client, item_id: int, target_build_qty: float = 1.
 
     start_row = 5
     current_row = start_row
+    tab1_tbd = set()
 
     for item in nested_items:
         lvl = item["level"]
@@ -490,12 +526,12 @@ def generate_inventory_report(client, item_id: int, target_build_qty: float = 1.
         c_tq.number_format = qty_format
         c_tq.border = cell_border
 
-        # Col H: Unit Price
-        c_pr = ws1.cell(row=current_row, column=8, value=price if price is not None else "")
-        c_pr.font = data_font
+        # Col H: Unit Price (TBD when not known yet)
+        c_pr = ws1.cell(row=current_row, column=8)
+        write_price(c_pr, price, item["price_tbd"], data_font)
+        if item["price_tbd"]:
+            tab1_tbd.add(item["item_id"])
         c_pr.alignment = align_right
-        if price is not None:
-            c_pr.number_format = currency_format
         c_pr.border = cell_border
 
         # Col I: NRE Cost (Default 0.00)
@@ -522,8 +558,8 @@ def generate_inventory_report(client, item_id: int, target_build_qty: float = 1.
 
         # Merge A:H for Summary label
         ws1.merge_cells(start_row=current_row, start_column=1, end_row=current_row, end_column=8)
-        lbl_cell = ws1.cell(row=current_row, column=1, value="Total Assembly Cost:")
-        lbl_cell.font = total_font
+        lbl_cell = ws1.cell(row=current_row, column=1, value=incomplete_label("Total Assembly Cost:", tab1_tbd))
+        lbl_cell.font = incomplete_font if tab1_tbd else total_font
         lbl_cell.alignment = align_right
         for c in range(1, 9):
             ws1.cell(row=current_row, column=c).border = total_border
@@ -624,6 +660,7 @@ def generate_inventory_report(client, item_id: int, target_build_qty: float = 1.
 
     start_row_tab2 = 5
     curr_row_tab2 = start_row_tab2
+    tab2_tbd = set()
 
     def write_source_url(cell, part):
         url = part.get("Source URL") or part.get("Source Link") or ""
@@ -681,14 +718,14 @@ def generate_inventory_report(client, item_id: int, target_build_qty: float = 1.
         c_sb.border = cell_border
         c_sb.fill = kit_fill
 
-        # Col E: Unit Price
-        c_pr = ws2.cell(row=kit_row_idx, column=5, value=k_price if k_price is not None else "")
-        c_pr.font = data_font_bold
-        c_pr.alignment = align_right
-        if k_price is not None:
-            c_pr.number_format = currency_format
-        c_pr.border = cell_border
+        # Col E: Unit Price (TBD when not known yet)
+        c_pr = ws2.cell(row=kit_row_idx, column=5)
         c_pr.fill = kit_fill
+        write_price(c_pr, k_price, price_tbd(kid), data_font_bold)
+        if price_tbd(kid):
+            tab2_tbd.add(kid)
+        c_pr.alignment = align_right
+        c_pr.border = cell_border
 
         # Col F: Unit Qty / Assy
         c_uq = ws2.cell(row=kit_row_idx, column=6, value=k_unit_qty)
@@ -876,12 +913,12 @@ def generate_inventory_report(client, item_id: int, target_build_qty: float = 1.
         c_sb.alignment = align_left
         c_sb.border = cell_border
 
-        # Col E: Unit Price
-        c_pr = ws2.cell(row=curr_row_tab2, column=5, value=price if price is not None else "")
-        c_pr.font = data_font
+        # Col E: Unit Price (TBD when not known yet)
+        c_pr = ws2.cell(row=curr_row_tab2, column=5)
+        write_price(c_pr, price, price_tbd(cid), data_font)
+        if price_tbd(cid):
+            tab2_tbd.add(cid)
         c_pr.alignment = align_right
-        if price is not None:
-            c_pr.number_format = currency_format
         c_pr.border = cell_border
 
         # Col F: Unit Qty / Assy
@@ -932,8 +969,8 @@ def generate_inventory_report(client, item_id: int, target_build_qty: float = 1.
 
         # Merge A:F for Summary label
         ws2.merge_cells(start_row=curr_row_tab2, start_column=1, end_row=curr_row_tab2, end_column=6)
-        lbl_tab2 = ws2.cell(row=curr_row_tab2, column=1, value="Total Summary:")
-        lbl_tab2.font = total_font
+        lbl_tab2 = ws2.cell(row=curr_row_tab2, column=1, value=incomplete_label("Total Summary:", tab2_tbd))
+        lbl_tab2.font = incomplete_font if tab2_tbd else total_font
         lbl_tab2.alignment = align_right
         for c in range(1, 7):
             ws2.cell(row=curr_row_tab2, column=c).border = total_border

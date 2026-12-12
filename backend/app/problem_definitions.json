@@ -63,5 +63,15 @@
         }
       ]
     }
+  },
+  {
+    "id": "price_tbd",
+    "name": "Price TBD",
+    "description": "An item that needs a price of its own has none yet (empty or 0). Built assemblies, parts that only come inside purchase kits or blackboxes, and EOL or Obsolete items are skipped. Cost totals that include such a part are marked incomplete.",
+    "rule": {
+      "field": "price_tbd",
+      "operator": "equals",
+      "value": "true"
+    }
   }
 ]
