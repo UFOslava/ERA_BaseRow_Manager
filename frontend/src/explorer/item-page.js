@@ -1,4 +1,6 @@
 import { deleteAssembly, fetchItem, updateItem, uploadDatasheet } from '../api.js';
+import { openGallery } from '../phone/gallery.js';
+import { isPhoneMode } from '../phone/phone.js';
 import { escapeHtml } from '../escape.js';
 import { openRevisionDialog } from '../revision-dialog.js';
 import { canonicalStateName } from '../states.js';
@@ -675,6 +677,7 @@ export function renderGallery() {
 
 export function openGalleryOverlay(index) {
   if (currentImages.length === 0) return;
+  if (isPhoneMode()) { openGallery(currentImages, index); return; }
   setCurrentGalleryIndex(index);
   const overlay = document.getElementById('gallery-overlay');
   const img = document.getElementById('gallery-overlay-img');

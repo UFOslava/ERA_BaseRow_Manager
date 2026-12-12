@@ -62,6 +62,7 @@ import {
 } from './explorer/tree.js';
 import { initProductionRequirements } from './explorer/production-requirements.js';
 import { initTbdButton } from './explorer/tbd.js';
+import { initPhone, onPhoneModeChange, showPhoneExplorer } from './phone/phone.js';
 import { setButtonLoading, showConfirmModal, showLoadingToast, showToast, withBusy } from './explorer/ui.js';
 import {
   evaluateInstructionText, initInstructionEventListeners, loadInstructionSetsForItem, openAssemblyInstructionsView, openInstructionStepModal, renderInstructionSetDetailsView,
@@ -82,6 +83,10 @@ import {
 
 // Default view state — paginated top-level production items
 
+
+function showPhoneExplorerIfVisible() {
+  if (bomExplorerView && bomExplorerView.style.display !== 'none') showPhoneExplorer();
+}
 
 async function init() {
   setBomExplorerView(document.getElementById('bom-explorer-view') || bomExplorerView);
@@ -739,6 +744,14 @@ async function init() {
 
   
   window.addEventListener('hashchange', handleRouting);
+
+  // Phone layout (touch screens under 1024 px, any window under 600 px). Turning a phone
+  // into desktop width (unfolding, rotating) loads the desktop tree the first time.
+  initPhone();
+  onPhoneModeChange((on) => {
+    if (!on && bomExplorerView && bomExplorerView.style.display !== 'none' && rawTree.length === 0) refreshData();
+    if (on) showPhoneExplorerIfVisible();
+  });
   
   window.addEventListener('beforeunload', (e) => {
     if (hasUnsavedChanges()) {

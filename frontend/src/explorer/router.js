@@ -2,6 +2,7 @@ import { refreshData } from './data.js';
 import { bomExplorerView, itemDetailsView } from './dom.js';
 import { hasUnsavedChanges, showItemPage, updateHeaderScrollState } from './item-page.js';
 import { setCurrentItemId } from './state.js';
+import { isPhoneMode, showPhoneExplorer } from '../phone/phone.js';
 // Routing between the explorer and the item page (hash routes, back navigation).
 
 export async function handleRouting() {
@@ -39,7 +40,9 @@ export function showExplorerPage() {
   if (bomExplorerView) bomExplorerView.style.display = 'block';
   document.title = 'ERA BOM Explorer';
   updateHeaderScrollState();
-  refreshData();
+  // On a phone the explorer is the phone list; the desktop tree loads only on desktop.
+  if (isPhoneMode()) showPhoneExplorer();
+  else refreshData();
 }
 
 export function navigateToItem(itemId) {
