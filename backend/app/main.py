@@ -499,28 +499,45 @@ def create_app(db_path=None):
 
     @app.route('/api/bom/production-targets', methods=['POST'])
     def save_production_targets():
-        """Body: {"targets": [{"item_id", "quantity"}]} replaces the list, or
-        {"item_id", "quantity"} sets one target (quantity 0 removes it)."""
+        """Set the items' Production Target field (an audited item edit).
+        Body: {"item_id", "quantity"} sets one target (0 removes it), or
+        {"targets": [{"item_id", "quantity"}]} replaces the whole list (targets left out are cleared)."""
+        from app.production_requirements import TARGET_FIELD, parse_quantity
         try:
             body = request.get_json(silent=True) or {}
             reqs = get_requirements()
-            if isinstance(body, dict) and "targets" in body:
-                targets = body["targets"]
+            if isinstance(body, dict) and isinstance(body.get("targets"), list):
+                wanted = body["targets"]
+                replace = True
             elif isinstance(body, dict) and "item_id" in body:
-                try:
-                    item_id = int(body.get("item_id"))
-                except (TypeError, ValueError):
-                    return jsonify({"error": "item_id must be an integer"}), 400
-                targets = [t for t in reqs.load_targets() if t["item_id"] != item_id]
-                targets.append({"item_id": item_id, "quantity": body.get("quantity")})
+                wanted = [body]
+                replace = False
             else:
                 return jsonify({"error": "send {targets: [...]} or {item_id, quantity}"}), 400
-            saved, err = reqs.save_targets(targets)
-            if err:
-                return jsonify({"error": err}), 400
+            changes = {}
+            for t in wanted:
+                if not isinstance(t, dict):
+                    return jsonify({"error": "each target needs item_id and quantity"}), 400
+                try:
+                    item_id = int(t.get("item_id"))
+                except (TypeError, ValueError):
+                    return jsonify({"error": "item_id must be an integer"}), 400
+                qty = parse_quantity(t.get("quantity"))
+                if qty is None:
+                    return jsonify({"error": "quantity must be a number, 0 or more"}), 400
+                changes[item_id] = qty
+            if replace:
+                for t in reqs.targets():
+                    changes.setdefault(int(t["item_id"]), 0.0)
+            current = {int(t["item_id"]): float(t["quantity"]) for t in reqs.targets()}
+            for item_id, qty in changes.items():
+                if current.get(item_id, 0.0) == qty:
+                    continue
+                client.update_item(item_id, {TARGET_FIELD: qty if qty > 0 else None})
             reqs.reset()
             reqs.start(raw_client)
-            return jsonify({"status": "success", "targets": saved})
+            return jsonify({"status": "success",
+                            "targets": [{"item_id": i, "quantity": q} for i, q in changes.items() if q > 0]})
         except Exception as e:
             logger.exception("Error saving production targets")
             return jsonify({"error": str(e)}), 500

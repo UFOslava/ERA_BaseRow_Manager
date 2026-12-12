@@ -21,7 +21,6 @@ __pycache__/
 *.py[cod]
 .env
 .venv/
-backend/data/
 .coverage
 htmlcov/
 *.db

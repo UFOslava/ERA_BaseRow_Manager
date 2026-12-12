@@ -76,10 +76,10 @@ def cleanup_test_logs():
 
 
 @pytest.fixture(autouse=True)
-def isolated_data_dir(tmp_path, monkeypatch):
-    """Production targets and stored requirements go to a temporary data dir, never the repo."""
+def isolated_production_requirements(monkeypatch):
+    """A fresh production requirements instance per test, with no Baserow table configured."""
     from app import production_requirements
-    monkeypatch.setenv("ERA_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.delenv("BASEROW_TABLE_PRODUCTION_REQUIREMENTS", raising=False)
     production_requirements.reset_shared()
     yield
     production_requirements.reset_shared()

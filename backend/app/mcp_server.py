@@ -2299,8 +2299,8 @@ def create_mcp_server(client: Optional[BaserowClient] = None) -> MCPServer:
         How much of an item the configured production targets need (for example 20 Nova tips and
         5 Novas): one row per target that uses the item, with the quantity per target unit and the
         total, in the item's Purchase UoM. Uses the same quantities as the Inventory Requirement
-        Report. Without part_number_or_id, lists the production targets instead. Targets are set
-        on an item's page or in Settings.
+        Report. Without part_number_or_id, lists the production targets instead. A target is the
+        item field 'Production Target' (set it with update_item, or on the item page).
 
         Args:
             part_number_or_id: Part Number, Full PN or row ID of the item. Empty lists the targets.

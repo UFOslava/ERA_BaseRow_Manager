@@ -193,6 +193,8 @@ def resolve_backup_tables() -> dict:
     """
     tables = {}
     for table_name, definition in ERA_SCHEMA_DEFINITIONS.items():
+        if definition.get("backup") is False:
+            continue  # derived data that the app rebuilds (Production Requirements)
         env_var = definition.get("env_var")
         configured = (os.getenv(env_var) or "").strip() if env_var else ""
         table_id = configured or str(definition.get("default_id") or "").strip()
