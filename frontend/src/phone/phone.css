@@ -1,0 +1,195 @@
+/* Phone layout. Applies when <html> has the "phone" class: touch screens narrower than
+   1024 px and any window narrower than 600 px (see PHONE_MEDIA_QUERY in model.js).
+   Designed down to 280 px (the first Galaxy Fold's cover screen). Desktop is unchanged. */
+
+.phone-view { display: none; }
+html.phone #bom-explorer-view > .content-area { display: none; }
+html.phone .phone-view { display: block; }
+html.phone body { overflow-x: hidden; }
+html.phone [hidden], .ph-more[hidden] { display: none !important; }
+html.ph-overlay-open, html.ph-overlay-open body { overflow: hidden; }
+
+/* ---------------------------------------------------------- header */
+html.phone .app-header { padding: 0.5rem 0.75rem; }
+html.phone .header-container { gap: 0.5rem; }
+html.phone .logo { min-width: 0; gap: 0.4rem; }
+html.phone .logo h1 { font-size: 1rem; white-space: nowrap; }
+html.phone .logo .badge,
+html.phone .header-item-reminder,
+html.phone #status-text,
+html.phone #btn-duplicate { display: none !important; }
+html.phone .header-right-area { gap: 0.4rem; min-width: 0; }
+html.phone .header-item-actions { gap: 0.3rem; }
+html.phone .header-item-actions .btn { padding: 0.35rem 0.5rem; font-size: 0.75rem; }
+html.phone .api-status { padding: 0.25rem 0.4rem; gap: 0.4rem; }
+html.phone .hamburger-btn { min-width: 40px; min-height: 40px; }
+html.phone .era-user, html.phone #era-user-box { display: none; }
+
+/* ---------------------------------------------------------- page frame */
+html.phone .app-main { margin: 0.75rem auto 2rem; padding: 0 0.75rem; }
+html.phone .organic-glow-1, html.phone .organic-glow-2, html.phone .organic-glow-3 { display: none; }
+
+/* ---------------------------------------------------------- full item page and instructions view */
+html.phone .item-detail-view .content-area { gap: 1rem; }
+html.phone .item-detail-view .content-header { flex-wrap: wrap; gap: 0.5rem; }
+html.phone .item-detail-view .content-header > * { flex-wrap: wrap; }
+html.phone .document-title-block h1 { font-size: 1.2rem; }
+html.phone .details-grid { grid-template-columns: minmax(0, 1fr) !important; gap: 1rem; margin-top: 1rem !important; }
+html.phone .card, html.phone .details-panel { min-width: 0; max-width: 100%; }
+html.phone .details-panel { overflow-x: auto; } /* wide tables scroll inside their card, not the page */
+html.phone .details-panel { padding: 1rem; gap: 1rem; }
+html.phone .details-panel > div { flex-wrap: wrap; gap: 0.5rem; }
+html.phone .meta-field { gap: 0.5rem; }
+html.phone .gallery-image-card { width: 110px; height: 110px; flex-shrink: 0; }
+html.phone .gallery-tip { display: none; }
+html.phone .form-input { min-width: 0; max-width: 100%; }
+html.phone .price-input-container > * { min-width: 0 !important; flex-basis: 30%; }
+html.phone .production-req-table { font-size: 0.85rem; width: 100%; }
+html.phone .production-req-controls { flex-wrap: wrap; }
+html.phone #instruction-sets-list > div { flex-wrap: wrap; gap: 0.5rem; }
+html.phone .tree-table-header, html.phone .row-content-wrapper { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 0.7fr) !important; padding: 0.75rem; }
+html.phone .instruction-step-card { min-width: 0; }
+html.phone .step-card-header { flex-wrap: wrap; gap: 0.5rem; }
+html.phone .modal-content, html.phone .modal-card { width: 100vw !important; max-width: 100vw !important; max-height: 100dvh; overflow-y: auto; }
+
+/* ---------------------------------------------------------- search bar */
+.ph-bar {
+  position: sticky; top: var(--ph-header-h, 60px); z-index: 20;
+  display: flex; gap: 0.4rem; align-items: center;
+  padding: 0.5rem 0; background: var(--bg-primary);
+}
+.ph-search {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 0.5rem;
+  border: 1px solid var(--color-gold); background: rgba(0, 0, 0, 0.6); padding: 0 0.6rem;
+}
+.ph-search i { color: var(--color-gold); }
+.ph-search input {
+  flex: 1; min-width: 0; height: 44px; border: none; background: transparent;
+  color: var(--text-primary); font: inherit; font-size: 16px; /* 16px stops iOS zooming in on focus */
+  outline: none;
+}
+.ph-icon-btn {
+  position: relative; flex-shrink: 0; width: 44px; height: 44px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, 0.6); border: 1px solid var(--card-border);
+  color: var(--color-gold-bright); font-size: 1.15rem; cursor: pointer;
+}
+.ph-icon-btn:active { background: var(--color-gold-glow); }
+.ph-badge {
+  position: absolute; top: 2px; right: 2px; min-width: 16px; height: 16px; padding: 0 3px;
+  background: var(--color-gold); color: #000; font-size: 0.65rem; font-weight: 700; line-height: 16px;
+}
+.ph-note { margin: 0.25rem 0 0.5rem; padding: 0.6rem 0.75rem; border-left: 3px solid var(--color-gold); background: rgba(197, 160, 89, 0.08); font-size: 0.9rem; }
+.ph-list-count { margin: 0.25rem 0 0.4rem; color: var(--text-secondary); font-size: 0.8rem; }
+
+/* ---------------------------------------------------------- list rows */
+.ph-list { list-style: none; border-top: 1px solid var(--card-border); }
+.ph-row { border-bottom: 1px solid var(--card-border); scroll-margin-top: calc(var(--ph-header-h, 60px) + 64px); }
+.ph-row-head {
+  display: flex; flex-direction: column; gap: 0.3rem; width: 100%; min-height: 56px;
+  padding: 0.65rem 0.5rem; text-align: left; background: transparent; border: none;
+  border-left: 3px solid transparent; color: var(--text-primary); font: inherit; cursor: pointer;
+}
+.ph-row.open > .ph-row-head { border-left-color: var(--color-gold); background: rgba(197, 160, 89, 0.06); }
+.ph-row-desc { font-size: 0.98rem; line-height: 1.3; overflow-wrap: anywhere; }
+.ph-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.5rem; font-size: 0.8rem; color: var(--text-secondary); }
+.ph-pn { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--color-gold-bright); white-space: nowrap; }
+.ph-state { padding: 0 0.35rem; border: 1px solid rgba(255, 255, 255, 0.15); white-space: nowrap; }
+.ph-state[data-state="Production Use"] { border-color: rgba(16, 185, 129, 0.6); color: #34d399; }
+.ph-state[data-state="Engineering Use"] { border-color: rgba(96, 165, 250, 0.6); color: #93c5fd; }
+.ph-state[data-state="EOL"], .ph-state[data-state="Do Not Use (Discard)"] { border-color: rgba(234, 88, 12, 0.6); color: #fb923c; }
+.ph-row mark { background: rgba(229, 193, 133, 0.3); color: inherit; }
+.ph-more { display: block; width: 100%; margin-top: 0.75rem; min-height: 44px; }
+.ph-empty { padding: 1.5rem 0.5rem; color: var(--text-secondary); text-align: center; list-style: none; }
+.ph-error { color: var(--color-danger); }
+.ph-sub { display: block; color: var(--text-secondary); font-size: 0.82rem; }
+
+/* ---------------------------------------------------------- drawer */
+.ph-drawer { padding: 0.25rem 0.5rem 1rem 0.75rem; border-left: 3px solid var(--color-gold); background: rgba(197, 160, 89, 0.03); }
+.ph-photos, .ph-wi-photos { display: flex; gap: 0.5rem; overflow-x: auto; padding: 0.5rem 0; scroll-snap-type: x mandatory; }
+.ph-photo, .ph-wi-photo { flex: 0 0 auto; padding: 0; border: 1px solid var(--card-border); background: #000; cursor: zoom-in; scroll-snap-align: start; }
+.ph-photo img { display: block; width: 96px; height: 96px; object-fit: cover; }
+.ph-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.3rem 0.75rem; margin: 0.5rem 0; font-size: 0.88rem; }
+.ph-facts dt { color: var(--text-secondary); }
+.ph-facts dd { overflow-wrap: anywhere; white-space: pre-line; }
+.ph-files, .ph-sets { display: flex; flex-direction: column; gap: 0.4rem; margin: 0.5rem 0; }
+.ph-file { display: flex; align-items: center; gap: 0.5rem; min-height: 40px; color: var(--color-gold-bright); overflow-wrap: anywhere; }
+.ph-set { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; text-align: left; }
+.ph-set .ph-sub { display: inline; margin-left: auto; }
+.ph-section { border-top: 1px solid var(--card-border); }
+.ph-section summary { min-height: 44px; display: flex; align-items: center; gap: 0.5rem; cursor: pointer; font-weight: 600; }
+.ph-count { padding: 0 0.4rem; background: rgba(255, 255, 255, 0.08); font-size: 0.8rem; font-weight: 500; }
+.ph-rel-list, .ph-prod-list { list-style: none; margin-bottom: 0.5rem; }
+.ph-rel {
+  display: flex; gap: 0.6rem; width: 100%; min-height: 44px; padding: 0.45rem 0.25rem; align-items: center;
+  background: transparent; border: none; border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  color: var(--text-primary); text-align: left; font: inherit; font-size: 0.88rem; cursor: pointer;
+}
+.ph-rel > span:not(.ph-qty):not(.ph-req) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ph-qty { flex: 0 0 auto; min-width: 2.6rem; color: var(--color-gold-bright); font-weight: 600; }
+.ph-req { flex: 0 0 auto; font-weight: 700; color: var(--color-gold-bright); white-space: nowrap; }
+.ph-prod-total { display: flex; justify-content: space-between; padding: 0.5rem 0.25rem; font-weight: 600; }
+.ph-full-link { display: flex; align-items: center; gap: 0.4rem; min-height: 44px; margin-top: 0.25rem; color: var(--color-gold-bright); }
+
+/* ---------------------------------------------------------- full-screen sheets (filter, instructions) */
+.ph-sheet {
+  position: fixed; inset: 0; z-index: 10500; display: flex; flex-direction: column;
+  background: var(--bg-primary); color: var(--text-primary);
+}
+.ph-sheet[hidden], .ph-gallery[hidden], .ph-scanner[hidden] { display: none; }
+.ph-sheet-top { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--color-gold); }
+.ph-sheet-title { flex: 1; min-width: 0; font-weight: 700; display: flex; flex-direction: column; }
+.ph-sheet-title small { color: var(--text-secondary); font-weight: 400; font-size: 0.78rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ph-sheet-body { flex: 1; overflow-y: auto; padding: 0.75rem; }
+.ph-sheet-body h4 { margin: 0.75rem 0 0.4rem; color: var(--color-gold-bright); font-size: 0.85rem; text-transform: uppercase; }
+.ph-sheet-foot { display: flex; gap: 0.5rem; padding: 0.75rem; border-top: 1px solid var(--card-border); }
+.ph-sheet-foot .btn { flex: 1; min-height: 44px; }
+.ph-check { display: flex; align-items: center; gap: 0.6rem; min-height: 44px; }
+.ph-check input, .ph-chip-check input { width: 1.2rem; height: 1.2rem; }
+.ph-filter-cats { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.ph-chip-check { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 40px; padding: 0 0.6rem; border: 1px solid var(--card-border); }
+
+/* ---------------------------------------------------------- instruction cards */
+.ph-wi-track { flex: 1; display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; }
+.ph-wi-card { flex: 0 0 100%; width: 100%; overflow-y: auto; padding: 0.9rem 0.9rem 1.5rem; scroll-snap-align: start; scroll-snap-stop: always; }
+.ph-wi-card-head { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.6rem; }
+.ph-wi-step { font-weight: 700; font-size: 1.05rem; color: var(--color-gold-bright); }
+.ph-chip { padding: 0.1rem 0.45rem; border: 1px solid var(--color-gold); color: var(--color-gold); font-size: 0.8rem; }
+.ph-wi-photos { padding-top: 0; }
+.ph-wi-photo img { display: block; max-height: 38vh; max-width: 85vw; object-fit: contain; }
+.ph-wi-text { margin: 0.6rem 0; padding: 0.7rem; border-left: 3px solid var(--color-gold-bright); background: rgba(0, 0, 0, 0.35); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 1rem; }
+.ph-wi-card h4 { margin: 0.8rem 0 0.3rem; color: var(--color-gold-bright); font-size: 0.8rem; text-transform: uppercase; }
+.ph-wi-list { list-style: none; font-size: 0.9rem; }
+.ph-wi-list li { display: flex; flex-wrap: wrap; gap: 0 0.4rem; padding: 0.35rem 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
+.ph-wi-list li .ph-sub { flex-basis: 100%; }
+.ph-wi-foot { display: flex; align-items: center; gap: 0.75rem; padding: 0.5rem 0.75rem calc(0.5rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--card-border); font-size: 0.85rem; color: var(--text-secondary); }
+.ph-wi-dots { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; justify-content: flex-end; }
+.ph-dot { width: 7px; height: 7px; background: rgba(255, 255, 255, 0.2); }
+.ph-dot.on { background: var(--color-gold-bright); }
+.ph-wi-edit { min-height: 40px; padding: 0 0.75rem; }
+
+/* ---------------------------------------------------------- gallery */
+.ph-gallery { position: fixed; inset: 0; z-index: 11000; background: rgba(0, 0, 0, 0.92); display: flex; flex-direction: column; }
+.ph-gallery-top { display: flex; align-items: center; justify-content: space-between; padding: 0.5rem 0.75rem; color: #fff; }
+.ph-gallery-close { background: rgba(255, 255, 255, 0.08); border-color: transparent; color: #fff; }
+.ph-gallery-track { flex: 1; display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; overscroll-behavior: contain; }
+.ph-gallery-slide { flex: 0 0 100%; display: flex; align-items: center; justify-content: center; scroll-snap-align: center; overflow: hidden; }
+.ph-gallery-slide img { max-width: 100%; max-height: 100%; object-fit: contain; touch-action: pinch-zoom; user-select: none; }
+.ph-gallery.zoomed .ph-gallery-track { overflow: hidden; }
+.ph-gallery-slide.zoomed { overflow: auto; align-items: flex-start; justify-content: flex-start; }
+.ph-gallery-slide.zoomed img { max-width: none; max-height: none; width: 250%; }
+
+/* ---------------------------------------------------------- scanner */
+.ph-scanner { position: fixed; inset: 0; z-index: 11000; background: #000; }
+.ph-scan-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ph-scan-frame { position: absolute; left: 50%; top: 50%; width: min(70vw, 70vh); height: min(70vw, 70vh); transform: translate(-50%, -50%); border: 3px solid var(--color-gold-bright); box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.45); }
+.ph-scan-top { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 0.5rem; padding: 0.75rem; color: #fff; }
+.ph-scan-msg { flex: 1; font-size: 0.95rem; text-shadow: 0 1px 2px #000; }
+
+/* Narrowest screens (Fold 1 cover, 280 px) */
+@media (max-width: 340px) {
+  html.phone .logo h1 { font-size: 0.85rem; }
+  html.phone .header-item-actions .btn { padding: 0.3rem 0.35rem; font-size: 0.7rem; }
+  .ph-icon-btn { width: 40px; }
+  .ph-photo img { width: 80px; height: 80px; }
+}
