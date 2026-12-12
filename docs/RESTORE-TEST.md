@@ -56,7 +56,7 @@ and at least once a quarter.
    touch production even if an id below is wrong.
 ## 2. Start a throwaway backend pointed at the copy
 
-This runs on era-server, so it needs the owner's written go like any other server change.
+This runs on the ERA server, so it needs the owner's written go like any other server change.
 The live app is in `/opt/stacks/era` and Baserow in `/opt/stacks/bom`; Baserow listens on
 127.0.0.1 only and the live backend reaches it as `http://baserow` on a Docker network, so
 the test backend must join that same network (find it with
